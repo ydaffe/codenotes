@@ -747,6 +747,51 @@ def cmd_suggest(args):
     return 0
 
 
+BLOCK_START, BLOCK_END = "<!-- codenotes:start -->", "<!-- codenotes:end -->"
+AGENT_BLOCK = """\
+{start}
+## Project notes
+
+`notes/` holds what the code cannot tell you: reasons, traps, decisions.
+
+- Before work in an area you do not know: `{command} search "a few words"`.
+- To find a function or its uses: `{command} where NAME`. It reads the live code.
+- A result marked STALE may be wrong. Read the code first.
+- After changing code: `{command} for FILE`. Fix those notes, then `{command} verify NOTE`.
+- When you learn something that took real effort to find out, save it:
+  `{command} new "Title" --tags a,b --files src/x.py --body "..."`.
+  Never save what a quick look at the code would show.
+{end}
+"""
+
+
+def own_command(root):
+    """How to call this script: by path when it was copied into the project, else by name."""
+    here = Path(__file__).resolve()
+    if root.resolve() in here.parents and "site-packages" not in here.parts:
+        python = "python" if os.name == "nt" else "python3"
+        return f"{python} {here.relative_to(root.resolve()).as_posix()}"
+    return "codenotes"
+
+
+def cmd_agent(args):
+    """Tell coding agents about the notes. Running it again updates the same block."""
+    root = find_root()
+    names = [args.file] if args.file else [n for n in ("AGENTS.md", "CLAUDE.md") if (root / n).is_file()]
+    block = AGENT_BLOCK.format(start=BLOCK_START, end=BLOCK_END, command=own_command(root))
+    for name in names or ["AGENTS.md"]:
+        path = root / name
+        old = path.read_text(encoding="utf-8") if path.is_file() else ""
+        start, end = old.find(BLOCK_START), old.find(BLOCK_END)
+        if 0 <= start < end:
+            new = old[:start] + block.rstrip("\n") + old[end + len(BLOCK_END):]
+        else:
+            new = old.rstrip("\n") + ("\n\n" if old.strip() else "") + block
+        write(path, new)
+        print(f"{name}: about {len(block) // 4} tokens of instructions")
+    return 0
+
+
 # ----------------------------------------------------------------- command line
 
 
@@ -812,6 +857,10 @@ def build_parser():
     p.add_argument("--days", type=positive, default=90, help="how far back to look (default 90)")
     p.add_argument("-n", "--limit", type=positive, default=10)
     p.set_defaults(run=cmd_suggest)
+
+    p = commands.add_parser("agent", help="add short instructions to AGENTS.md or CLAUDE.md")
+    p.add_argument("file", nargs="?", help="another file name")
+    p.set_defaults(run=cmd_agent)
     return parser
 
 

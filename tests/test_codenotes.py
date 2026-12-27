@@ -374,6 +374,16 @@ class Code(Case):
     def test_suggest_without_git(self):
         self.assertEqual(self.run_cli("suggest")[0], 2)
 
+    def test_agent_block_is_updated_in_place(self):
+        path = self.file("AGENTS.md", "# Mine\n")
+        self.run_cli("agent")
+        once = path.read_text()
+        self.assertTrue(once.startswith("# Mine\n\n<!-- codenotes:start -->"))
+        path.write_text(once + "\nafter\n")
+        self.run_cli("agent")
+        self.assertEqual(path.read_text(), once + "\nafter\n")
+        self.assertFalse((self.root / "CLAUDE.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
