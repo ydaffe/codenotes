@@ -41,6 +41,15 @@ class CommandLine(Case):
         self.assertEqual(code, 0)
         self.assertIn("usage: codenotes", out)
 
+    def test_root_is_found_from_a_subfolder(self):
+        self.file("notes/_template.md", "")
+        self.file("src/deep/x.py", "")
+        self.assertEqual(codenotes.find_root(self.root / "src/deep"), self.root)
+
+    def test_missing_root_is_explained(self):
+        with self.assertRaisesRegex(codenotes.Problem, "codenotes init"):
+            codenotes.find_root(self.root)
+
 
 if __name__ == "__main__":
     unittest.main()

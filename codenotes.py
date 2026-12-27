@@ -5,13 +5,30 @@ There is no index, no database and nothing to install besides Python 3.9+.
 Every command reads the files as they are right now.
 """
 import argparse
+import os
 import sys
+from pathlib import Path
 
 __version__ = "0.1.0"
+
+NOTES = "notes"
+TEMPLATE = "_template.md"  # marks the project root, and is what `new` copies
 
 
 class Problem(Exception):
     """Something the person can fix. Shown as one line, without a traceback."""
+
+
+# ---------------------------------------------------------------- finding files
+
+
+def find_root(start=None):
+    """The nearest folder, going up, that holds notes/_template.md."""
+    here = Path(start or os.getcwd()).resolve()
+    for folder in (here, *here.parents):
+        if (folder / NOTES / TEMPLATE).is_file():
+            return folder
+    raise Problem("no notes folder here or above. Start one with: codenotes init")
 
 
 # ----------------------------------------------------------------- command line
