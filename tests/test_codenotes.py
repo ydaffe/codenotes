@@ -34,6 +34,10 @@ class Case(unittest.TestCase):
         path.write_bytes(text.encode("utf-8"))
         return path
 
+    def note(self, slug, body, **meta):
+        block = "".join(f"{key}: {value}\n" for key, value in meta.items())
+        return self.file(f"notes/{slug}.md", f"---\n{block}---\n{body}\n")
+
 
 class CommandLine(Case):
     def test_no_command_prints_help(self):
@@ -56,6 +60,21 @@ class CommandLine(Case):
         template.write_text("mine")
         self.assertEqual(self.run_cli("init")[0], 0)
         self.assertEqual(template.read_text(), "mine")
+
+
+class Parsing(Case):
+    def test_frontmatter(self):
+        meta, lines, first = codenotes.parse('---\ntitle: "A: b"\ntags: x, y\nfiles:\n- a.py\n- b.py\n---\nbody\n')
+        self.assertEqual(meta, {"title": "A: b", "tags": "x, y", "files": ["a.py", "b.py"]})
+        self.assertEqual((lines, first), (["body"], 8))
+
+    def test_plain_file_and_unclosed_block(self):
+        self.assertEqual(codenotes.parse("# Hi\n"), ({}, ["# Hi"], 1))
+        self.assertIsNone(codenotes.parse("---\ntitle: x\nbody\n")[0])
+
+    def test_lists(self):
+        self.assertEqual(codenotes.as_list("[a, 'b']"), ["a", "b"])
+        self.assertEqual(codenotes.as_list("src/[id].tsx, b"), ["src/[id].tsx", "b"])
 
 
 if __name__ == "__main__":

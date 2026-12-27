@@ -51,6 +51,44 @@ def write(path, text):
         handle.write(text)
 
 
+# --------------------------------------------------------------- reading notes
+
+
+def as_list(value):
+    if isinstance(value, list):
+        return value
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    return [item.strip().strip("\"'") for item in value.split(",") if item.strip()]
+
+
+def parse(text):
+    """Split a note into (meta, body lines, line number of the first body line).
+
+    Only the small part of YAML that notes need: `key: value`, comma lists,
+    [a, b] lists and "- item" lists. meta is None when the block never closes.
+    """
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, lines, 1
+    meta, key = {}, None
+    for number, line in enumerate(lines[1:], 1):
+        bare = line.strip()
+        if bare == "---":
+            return meta, lines[number + 1:], number + 2
+        if bare.startswith("- ") and key:
+            if not isinstance(meta[key], list):
+                meta[key] = []
+            meta[key].append(bare[2:].strip().strip("\"'"))
+        elif ":" in bare and not bare.startswith("#"):
+            key, _, value = bare.partition(":")
+            key, value = key.strip().lower(), value.strip()
+            if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            meta[key] = value
+    return None, lines, 1
+
+
 # --------------------------------------------------------------------- commands
 
 
