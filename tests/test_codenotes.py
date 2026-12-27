@@ -139,6 +139,11 @@ class Terms(unittest.TestCase):
         self.assertEqual(codenotes.query_terms("how does the login work"), ["login", "work"])
         self.assertEqual(codenotes.query_terms("is it"), ["is", "it"])
 
+    def test_text_without_spaces(self):
+        self.assertEqual(codenotes.terms("重试逻辑"), ["重试", "试逻", "逻辑"])
+        self.assertEqual(codenotes.terms("login重试"), ["login", "重试"])
+        self.assertEqual(codenotes.terms("Überprüfung"), ["überprüfung"])
+
 
 class Searching(Case):
     def setUp(self):

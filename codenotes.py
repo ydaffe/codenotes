@@ -134,7 +134,9 @@ def load_notes(root):
 # -------------------------------------------------------------------- searching
 
 
-WORD = re.compile(r"\w+")
+# Chinese, Japanese, Korean and Thai text has no spaces to split words on.
+UNSPACED = "\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af"
+WORD = re.compile(rf"[{UNSPACED}]+|[^\W{UNSPACED}]+")
 PIECE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[^\W\d_A-Z]+|\d+")
 
 
@@ -164,6 +166,9 @@ def terms(text):
     """Search terms in a text. parseHTTPHeader gives itself plus parse, http, header."""
     found = []
     for word in WORD.findall(text):
+        if re.match(f"[{UNSPACED}]", word):
+            found += [word[i:i + 2] for i in range(max(1, len(word) - 1))]
+            continue
         pieces = PIECE.findall(word)
         if len(pieces) > 1:
             found.append(word.lower())
