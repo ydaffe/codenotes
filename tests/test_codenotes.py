@@ -360,6 +360,20 @@ class Code(Case):
             self.assertIn("in the code: lib.py:1  def load_config():", out)
             (self.root / "notes/n.md").unlink(missing_ok=True)
 
+    def test_suggest(self):
+        self.git("init", "-q")
+        for i in range(3):
+            self.file("app/main.py", f"{i}")
+            self.file("lib.py", f"{i}")
+            self.file("tests/test_x.py", f"{i}")
+            self.git("add", "app", "lib.py", "tests")
+            self.git("commit", "-qm", f"{i}")
+        self.run_cli("new", "Lib", "--files", "lib.py")
+        self.assertEqual(self.run_cli("suggest")[1], "   3 commits  app/main.py\n")
+
+    def test_suggest_without_git(self):
+        self.assertEqual(self.run_cli("suggest")[0], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

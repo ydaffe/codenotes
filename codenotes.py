@@ -717,6 +717,36 @@ def cmd_where(args):
     return 0
 
 
+NOT_WORTH_A_NOTE = re.compile(
+    r"(^|/)(tests?|docs?|vendor|\.github)/|(^|/)test_|[._](test|spec)\.|"
+    r"\.(md|rst|txt|po|mo|json|ya?ml|toml|svg|png|jpe?g|gif|csv|snap|map|cfg|ini|lock|sum)$|(^|/)\.[^/]+$",
+    re.I,
+)
+
+
+def cmd_suggest(args):
+    """Files that change most and have no note: the best place to start writing."""
+    root = find_root()
+    log = git(root, "log", f"--since={args.days}.days", "--name-only", "--relative", "--no-merges", "--format=", "-z")
+    if log is None:
+        raise Problem("suggest reads git history, and there is none here")
+    has_note = {p.resolve() for note in load_notes(root) for pattern in note.files for p in covered(root, pattern)}
+    commits = Counter(name.strip("\n") for name in log.split("\0") if name.strip("\n"))
+    shown = 0
+    for name, count in commits.most_common():
+        path = root / name
+        if shown == args.limit or count < 2:
+            break
+        if NOT_WORTH_A_NOTE.search(name) or name.startswith(NOTES + "/") or not path.is_file():
+            continue
+        if path.resolve() not in has_note:
+            print(f"{count:4} commits  {name}")
+            shown += 1
+    if not shown:
+        print(f"nothing without a note changed twice in {args.days} days")
+    return 0
+
+
 # ----------------------------------------------------------------- command line
 
 
@@ -777,6 +807,11 @@ def build_parser():
     p = commands.add_parser("verify", help="say a note is still correct")
     p.add_argument("note", nargs="+")
     p.set_defaults(run=cmd_verify)
+
+    p = commands.add_parser("suggest", help="busy files that have no note yet")
+    p.add_argument("--days", type=positive, default=90, help="how far back to look (default 90)")
+    p.add_argument("-n", "--limit", type=positive, default=10)
+    p.set_defaults(run=cmd_suggest)
     return parser
 
 
