@@ -75,6 +75,16 @@ def walk(folder):
             yield Path(base) / name
 
 
+def project_files(root):
+    """Every file that belongs to the project: not ignored by git, not a dependency, not a note."""
+    listed = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    paths = walk(root) if listed is None else (root / name for name in listed.split("\0") if name)
+    for path in paths:
+        parts = path.relative_to(root).parts
+        if parts[0] != NOTES and SKIP_DIRS.isdisjoint(parts[:-1]):
+            yield path
+
+
 def git(root, *args, raw=False):
     """Output of a git command run in root, or None when git cannot help."""
     try:
@@ -228,11 +238,16 @@ def covered(root, pattern):
     exact = root / pattern  # tried first: src/[id].tsx is a real file name, not a glob
     if exact.is_file():
         found = [exact]
-    elif exact.is_dir():
-        found = [p for p in exact.rglob("*") if p.is_file()]
     else:
-        found = [p for p in root.glob(pattern) if p.is_file()]
-    return sorted(p for p in found if root in p.resolve().parents and "__pycache__" not in p.parts)
+        # Build output and ignored files differ between machines, so they must not make a note stale.
+        if exact.is_dir():
+            found = [p for p in project_files(root) if exact == root or exact in p.parents]
+        else:
+            # Python before 3.13 reads a final ** as folders only.
+            matches = set(root.glob(pattern + "/*" if pattern.endswith("**") else pattern))
+            found = [p for p in project_files(root) if p in matches]
+        found = [p for p in found if p.is_file()]
+    return sorted(p for p in found if root in p.resolve().parents)
 
 
 def span(lines, name):

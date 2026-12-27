@@ -378,6 +378,21 @@ class StayingCurrent(Case):
         (self.root / "notes/a.md").write_bytes(b"---\ntitle: caf\xe9\n---\n")
         self.assertIn("not saved as UTF-8", self.run_cli("verify", "a")[1])
 
+    def test_folders_leave_out_what_is_not_source(self):
+        self.file(".gitignore", "*.log\n")
+        for use_git in (False, True):
+            if use_git:
+                self.git("init", "-q")
+                self.file("src/debug.log", "1")
+            self.file("src/node_modules/x.js", "1")
+            for pattern in (".", "src", "src/**", "src/**/*"):
+                names = [p.relative_to(self.root).as_posix() for p in codenotes.covered(self.root, pattern)]
+                self.assertEqual([n for n in names if n != ".gitignore"], ["src/a.py", "src/deep/b.py"], (pattern, use_git))
+
+    def test_a_note_on_the_whole_project_does_not_watch_itself(self):
+        self.run_cli("new", "All", "--files", ".")
+        self.assertEqual(self.run_cli("check")[0], 0)
+
     def commit(self, message):
         self.git("add", "-A")
         self.git("commit", "-qm", message)
