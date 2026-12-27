@@ -837,7 +837,8 @@ AGENT_BLOCK = """\
 
 `notes/` holds what the code cannot tell you: reasons, traps, decisions.
 
-- Before work in an area you do not know: `{command} search "a few words"`.
+- Before work in an area you do not know: `{command} search "login / sign in / auth"`.
+  It matches words, not meaning, so give two or three wordings split by " / ".
 - To find a function or its uses: `{command} where NAME`. It reads the live code.
 - A result marked STALE may be wrong. Read the code first.
 - After changing code: `{command} for FILE`. Fix those notes, then `{command} verify NOTE`.

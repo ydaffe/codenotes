@@ -49,11 +49,19 @@ The provider sends duplicates within 5 seconds, so ...
 Prefer the `#` form: the note is then only questioned when that function changes.
 Link notes to each other with `[[another-note]]`.
 
+If your project has words of its own that mean the same, list them in `notes/_words.md`.
+Search then tries each one:
+
+```markdown
+- login = sign in, SSO
+- tenant = workspace, organisation
+```
+
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `search WORDS` | The best paragraphs from your notes, within a token budget. If the notes say little, it also shows matching definitions in the code. |
+| `search WORDS` | The best paragraphs from your notes, within a token budget. Give several wordings as `login / sign in`. If the notes say little, it also shows matching definitions in the code. |
 | `where NAME` | Where a function or class is defined and used, read from the code itself |
 | `for FILE` | Notes that cover a file |
 | `check` | Notes whose code changed, plus broken links. Exits 1 if there are any, so it works in CI |
