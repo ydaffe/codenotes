@@ -240,6 +240,20 @@ def stamp(root, note):
     })
 
 
+def drift(root, note):
+    """What happened to the note's files since it was last checked. Empty means it is current."""
+    problems = []
+    for pattern in note.files:
+        now = fingerprint(root, pattern)
+        if now is None:
+            problems.append(f"{pattern} no longer exists")
+        elif not note.seen:
+            problems.append(f"{pattern} was never checked")
+        elif now not in note.seen:
+            problems.append(f"{pattern} changed" + (f" since {note.checked}" if note.checked else ""))
+    return problems
+
+
 # -------------------------------------------------------------------- searching
 
 
@@ -511,6 +525,19 @@ def cmd_verify(args):
     return 0
 
 
+def cmd_check(args):
+    root = find_root()
+    notes = load_notes(root)
+    count = 0
+    for note in notes:
+        problems = drift(root, note)
+        for problem in problems:
+            print(f"{note.slug}: {problem}")
+        count += bool(problems)
+    print(f"{len(notes)} notes, {count} to look at")
+    return 1 if count else 0
+
+
 # ----------------------------------------------------------------- command line
 
 
@@ -555,6 +582,9 @@ def build_parser():
 
     p = commands.add_parser("list", help="list every note")
     p.set_defaults(run=cmd_list)
+
+    p = commands.add_parser("check", help="find notes whose code changed; exits 1 if there are any")
+    p.set_defaults(run=cmd_check)
 
     p = commands.add_parser("verify", help="say a note is still correct")
     p.add_argument("note", nargs="+")

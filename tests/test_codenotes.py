@@ -262,6 +262,19 @@ class StayingCurrent(Case):
         self.run_cli("verify", "a")
         self.assertEqual(len(re.findall("seen:", path.read_text())), 1)
 
+    def test_check_notices_changes(self):
+        self.run_cli("new", "Both", "--files", "src/a.py,src/deep")
+        self.assertEqual(self.run_cli("check")[0], 0)
+        self.file("src/deep/b.py", "changed")
+        code, out = self.run_cli("check")
+        self.assertEqual(code, 1)
+        self.assertIn("both: src/deep changed since", out)
+        self.assertNotIn("src/a.py", out)
+        self.run_cli("verify", "both")
+        self.assertEqual(self.run_cli("check")[0], 0)
+        (self.root / "src/a.py").unlink()
+        self.assertIn("src/a.py no longer exists", self.run_cli("check")[1])
+
 
 if __name__ == "__main__":
     unittest.main()
