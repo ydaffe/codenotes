@@ -240,6 +240,19 @@ class StayingCurrent(Case):
         for pattern in ("/etc/passwd", "../x", "src/../../x", "C:/x", ""):
             self.assertEqual(codenotes.covered(self.root, pattern), [], pattern)
 
+    def test_fingerprint(self):
+        before = codenotes.fingerprint(self.root, "src")
+        self.file("src/a.py", "one\r\n")
+        windows = codenotes.fingerprint(self.root, "src")
+        self.file("src/a.py", "one\n")
+        self.assertNotEqual(before, windows)
+        self.assertEqual(windows, codenotes.fingerprint(self.root, "src"))
+        self.assertIsNone(codenotes.fingerprint(self.root, "gone.py"))
+
+    def test_new_refuses_a_path_that_does_not_exist(self):
+        self.assertEqual(self.run_cli("new", "T", "--files", "src/typo.py")[0], 2)
+        self.assertFalse((self.root / "notes/t.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

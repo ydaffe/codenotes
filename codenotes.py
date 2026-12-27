@@ -6,6 +6,7 @@ Every command reads the files as they are right now.
 """
 import argparse
 import difflib
+import hashlib
 import json
 import math
 import os
@@ -104,6 +105,8 @@ class Note:
     first_line: int
     tags: list = field(default_factory=list)
     files: list = field(default_factory=list)
+    seen: list = field(default_factory=list)
+    checked: str = ""
 
 
 def load_note(path, folder):
@@ -122,6 +125,8 @@ def load_note(path, folder):
         first_line=first_line,
         tags=as_list(meta.get("tags", "")),
         files=as_list(meta.get("files", "")),
+        seen=as_list(meta.get("seen", "")),
+        checked=str(meta.get("checked", "")),
     )
 
 
@@ -183,6 +188,22 @@ def covered(root, pattern):
     else:
         found = [p for p in root.glob(pattern) if p.is_file()]
     return sorted(p for p in found if root in p.resolve().parents and "__pycache__" not in p.parts)
+
+
+def fingerprint(root, pattern):
+    """A short hash of what a `files:` entry holds now, or None when it matches nothing.
+
+    The pattern itself is hashed too, so entries can be reordered by hand. Line
+    endings are evened out, so a Windows checkout does not look like a change.
+    """
+    files = covered(root, pattern)
+    if not files:
+        return None
+    total = hashlib.sha256(pattern.encode())
+    for path in files:
+        total.update(path.relative_to(root.resolve()).as_posix().encode() + b"\0")
+        total.update(hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).digest())
+    return total.hexdigest()[:10]
 
 
 # -------------------------------------------------------------------- searching
@@ -366,6 +387,9 @@ def cmd_new(args):
     path = root / NOTES / f"{slug}.md"
     if path.exists():
         raise Problem(f"{NOTES}/{slug}.md already exists. Add to it instead of starting another")
+    for pattern in args.files:
+        if not covered(root, pattern):
+            raise Problem(f"no file matches '{pattern}' (paths start at {root})")
     text = (root / NOTES / TEMPLATE).read_text(encoding="utf-8")
     values = {"title": args.title, "tags": ", ".join(args.tags), "files": ", ".join(args.files)}
     for key, value in values.items():
