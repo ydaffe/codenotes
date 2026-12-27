@@ -360,6 +360,15 @@ class StayingCurrent(Case):
         self.assertEqual(code, 0)
         self.assertIn("not confirmed in 90 days: old, undated\n", out)
 
+    def test_new_accepts_paths_as_shells_write_them(self):
+        os.chdir(self.root / "src")
+        given = ["src\\a.py", "./a.py", ".\\deep\\", "a.py", "src/a.py", str(self.root / "src/a.py"), "deep/*.py"]
+        for number, path in enumerate(given):
+            self.assertEqual(self.run_cli("new", f"Note {number}", "--files", path)[0], 0, path)
+        files = [note.files[0] for note in codenotes.load_notes(self.root)]
+        self.assertEqual(files, ["src/a.py", "src/a.py", "src/deep", "src/a.py", "src/a.py", "src/a.py", "src/deep/*.py"])
+        self.assertEqual(self.run_cli("new", "Outside", "--files", "../../x")[0], 2)
+
     def commit(self, message):
         self.git("add", "-A")
         self.git("commit", "-qm", message)

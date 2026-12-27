@@ -685,6 +685,17 @@ def quoted(value):
     return value
 
 
+def from_root(root, pattern):
+    """A path the way notes store it: from the project root, with forward slashes.
+
+    Accepts what a shell completes, such as .\\src\\a.py, a full path, or a path from a subfolder.
+    """
+    path, mark, name = pattern.partition("#")
+    if fingerprint(root, pattern.replace("\\", "/")) is None or path.startswith("."):
+        path = os.path.relpath(os.path.join(os.path.realpath(os.getcwd()), path.replace("\\", "/")), root.resolve())
+    return path.replace("\\", "/").rstrip("/") + mark + name
+
+
 def cmd_new(args):
     root = find_root()
     title = " ".join(args.title.split())
@@ -694,6 +705,7 @@ def cmd_new(args):
     path = root / NOTES / f"{slug}.md"
     if path.exists():
         raise Problem(f"{NOTES}/{slug}.md already exists. Add to it instead of starting another")
+    args.files = [from_root(root, pattern) for pattern in args.files]
     for pattern in args.files:
         if fingerprint(root, pattern) is None:
             raise Problem(f"nothing matches '{pattern}' (paths start at {root})")
