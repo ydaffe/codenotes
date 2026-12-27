@@ -12,6 +12,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
@@ -71,6 +72,20 @@ def walk(folder):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         for name in sorted(names):
             yield Path(base) / name
+
+
+def git(root, *args):
+    """Output of a git command run in root, or None when git cannot help."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        )
+    except OSError:
+        return None
+    # git grep exits 1 for "nothing found", which is an answer.
+    if done.returncode == 0 or (args[0] == "grep" and done.returncode == 1):
+        return done.stdout.decode("utf-8", "replace")
+    return None
 
 
 # --------------------------------------------------------------- reading notes
@@ -436,6 +451,20 @@ class Line:
 
 def find_in_code(root, name):
     """Every line that uses a name as a whole word. Reads the files, so it is never stale."""
+    out = git(root, "grep", "--untracked", "-I", "-n", "-z", "-w", "-F", "-e", name, "--", ".", f":!{NOTES}")
+    if out is not None:
+        lines = []
+        for row in out.split("\n"):
+            parts = row.split("\0", 2)
+            if len(parts) == 3:
+                lines.append(Line(parts[0], int(parts[1]), parts[2].rstrip()))
+    else:
+        lines = scan(root, name)
+    return lines
+
+
+def scan(root, name):
+    """The same search in plain Python, for projects without git."""
     whole = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
     lines = []
     for path in walk(root):

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -40,6 +41,10 @@ class Case(unittest.TestCase):
     def note(self, slug, body, **meta):
         block = "".join(f"{key}: {value}\n" for key, value in meta.items())
         return self.file(f"notes/{slug}.md", f"---\n{block}---\n{body}\n")
+
+    def git(self, *args):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", *identity, *args], cwd=self.root, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
 class CommandLine(Case):
@@ -313,6 +318,15 @@ class Code(Case):
         self.assertEqual(self.paths("load"), ["app/main.py:1", "app/main.py:2", "lib.py:1"])
         self.assertIn("lib.py:1  def load():", self.run_cli("where", "lib.load()")[1])
         self.assertEqual(self.run_cli("where", "missing_name")[0], 1)
+
+    def test_git_and_plain_search_agree(self):
+        plain = self.paths("load")
+        self.git("init", "-q")
+        self.file(".gitignore", "node_modules/\n")
+        self.file("lib.py", "def load():\n    pass\n")
+        with mock.patch.object(codenotes, "scan", side_effect=AssertionError("git was not used")):
+            self.assertEqual(self.paths("load"), plain)
+            self.assertEqual(self.paths("-e"), [])
 
 
 if __name__ == "__main__":
