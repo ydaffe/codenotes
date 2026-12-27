@@ -545,6 +545,24 @@ class Code(Case):
         self.git("init", "-q")
         self.assertEqual(self.paths("feed"), ["feed.py:3"])
 
+    def test_where_skips_files_it_cannot_read(self):
+        real = Path.read_bytes
+
+        def read(path):
+            if path.name == "main.py":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+
+        with mock.patch.object(Path, "read_bytes", read):
+            self.assertEqual(self.paths("load"), ["lib.py:1"])
+
+    def test_file_errors_are_one_line(self):
+        (self.root / "sub").mkdir()
+        os.chdir(self.root / "sub")
+        self.file("sub/notes", "a file, not a folder")
+        code, out = self.run_cli("init")
+        self.assertEqual((code, out.count("\n")), (2, 1))
+
     def test_suggest(self):
         self.git("init", "-q")
         for i in range(3):

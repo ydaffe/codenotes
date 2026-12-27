@@ -630,9 +630,12 @@ def scan(root, name):
     lines = []
     for path in walk(root):
         relative = path.relative_to(root).as_posix()
-        if relative.startswith(NOTES + "/") or path.stat().st_size > 1_000_000:
+        try:
+            if relative.startswith(NOTES + "/") or path.stat().st_size > 1_000_000:
+                continue
+            data = path.read_bytes()
+        except OSError:  # a dangling link, or a file this person may not read
             continue
-        data = path.read_bytes()
         if b"\0" in data[:8000] or name.encode() not in data:
             continue
         for number, text in enumerate(split_lines(data.decode("utf-8", "replace")), 1):
@@ -1176,6 +1179,9 @@ def main(argv=None):
     except BrokenPipeError:  # `codenotes search x | head -1`
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
+    except OSError as error:
+        print(f"codenotes: {error.strerror}: {error.filename}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
