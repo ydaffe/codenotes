@@ -134,6 +134,10 @@ class Terms(unittest.TestCase):
             self.assertEqual(len({codenotes.stem(word) for word in group.split()}), 1, group)
         self.assertEqual([codenotes.stem(w) for w in ("class", "status", "is")], ["class", "status", "is"])
 
+    def test_question_words_are_ignored(self):
+        self.assertEqual(codenotes.query_terms("how does the login work"), ["login", "work"])
+        self.assertEqual(codenotes.query_terms("is it"), ["is", "it"])
+
 
 class Searching(Case):
     def setUp(self):

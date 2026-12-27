@@ -169,6 +169,18 @@ def terms(text):
     return found
 
 
+STOPWORDS = set(
+    "a an and are as at be by can do does for from has have how i in into is it its of on or "
+    "our should that the their then there these this to us was we what when where which who "
+    "why will with you".split()
+)
+
+
+def query_terms(query):
+    words = [w for w in WORD.findall(query) if w.lower() not in STOPWORDS]
+    return list(dict.fromkeys(terms(" ".join(words) or query)))
+
+
 @dataclass
 class Section:
     heading: str
@@ -207,7 +219,7 @@ class Hit:
 
 def rank(notes, query):
     """BM25 over sections; a note scores as much as its best section."""
-    wanted = list(dict.fromkeys(terms(query)))
+    wanted = query_terms(query)
     parts = []
     for note in notes:
         # Words in the title and tags say what a note is about, so they count extra.
