@@ -6,6 +6,7 @@ Every command reads the files as they are right now.
 """
 import argparse
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -142,6 +143,28 @@ def cmd_init(args):
     return 0
 
 
+def slugify(title):
+    return re.sub(r"[\W_]+", "-", title.lower()).strip("-")[:60].strip("-")
+
+
+def cmd_new(args):
+    root = find_root()
+    slug = slugify(args.title)
+    if not slug:
+        raise Problem("the title needs at least one letter or digit")
+    path = root / NOTES / f"{slug}.md"
+    if path.exists():
+        raise Problem(f"{NOTES}/{slug}.md already exists. Add to it instead of starting another")
+    text = (root / NOTES / TEMPLATE).read_text(encoding="utf-8")
+    values = {"title": args.title, "tags": "", "files": ""}
+    for key, value in values.items():
+        text = text.replace("{" + key + "}", value)
+    text = re.sub(r"[ \t]+$", "", text, flags=re.M)
+    write(path, text)
+    print(f"{NOTES}/{slug}.md")
+    return 0
+
+
 def cmd_list(args):
     root = find_root()
     notes = load_notes(root)
@@ -164,6 +187,10 @@ def build_parser():
 
     p = commands.add_parser("init", help="start a notes/ folder here")
     p.set_defaults(run=cmd_init)
+
+    p = commands.add_parser("new", help="write a note")
+    p.add_argument("title")
+    p.set_defaults(run=cmd_new)
 
     p = commands.add_parser("list", help="list every note")
     p.set_defaults(run=cmd_list)

@@ -96,6 +96,21 @@ class Notes(Case):
         self.assertIn("a  A  [x, y]", out)
         self.assertIn("1 notes", out)
 
+    def test_new_uses_the_template(self):
+        code, out = self.run_cli("new", "Why logins retry!")
+        self.assertEqual((code, out.strip()), (0, "notes/why-logins-retry.md"))
+        text = (self.root / "notes/why-logins-retry.md").read_text()
+        self.assertIn("title: Why logins retry!\n", text)
+        self.assertIn("## What will bite you", text)
+
+    def test_new_never_overwrites(self):
+        self.run_cli("new", "Same")
+        self.assertEqual(self.run_cli("new", "Same")[0], 2)
+
+    def test_new_needs_a_usable_title(self):
+        self.assertEqual(self.run_cli("new", "!!!")[0], 2)
+        self.assertEqual(self.run_cli("new", "../../etc")[1].strip(), "notes/etc.md")
+
 
 if __name__ == "__main__":
     unittest.main()
