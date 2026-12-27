@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import codenotes  # noqa: E402
@@ -110,6 +111,14 @@ class Notes(Case):
     def test_new_needs_a_usable_title(self):
         self.assertEqual(self.run_cli("new", "!!!")[0], 2)
         self.assertEqual(self.run_cli("new", "../../etc")[1].strip(), "notes/etc.md")
+
+    def test_new_with_tags_and_body(self):
+        self.file("a.py", "")
+        with mock.patch("sys.stdin", io.StringIO("piped text\n")):
+            self.run_cli("new", "T", "--tags", "x, y", "--files", "a.py", "--body", "-")
+        text = (self.root / "notes/t.md").read_text()
+        self.assertIn("tags: x, y\nfiles: a.py\n", text)
+        self.assertTrue(text.endswith("---\n\npiped text\n"))
 
 
 if __name__ == "__main__":

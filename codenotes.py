@@ -156,10 +156,14 @@ def cmd_new(args):
     if path.exists():
         raise Problem(f"{NOTES}/{slug}.md already exists. Add to it instead of starting another")
     text = (root / NOTES / TEMPLATE).read_text(encoding="utf-8")
-    values = {"title": args.title, "tags": "", "files": ""}
+    values = {"title": args.title, "tags": ", ".join(args.tags), "files": ", ".join(args.files)}
     for key, value in values.items():
         text = text.replace("{" + key + "}", value)
     text = re.sub(r"[ \t]+$", "", text, flags=re.M)
+    if args.body:
+        body = sys.stdin.read() if args.body == "-" else args.body
+        end = text.find("\n---", 3)
+        text = (text[: end + 4] if end > 0 else "") + "\n\n" + body.strip() + "\n"
     write(path, text)
     print(f"{NOTES}/{slug}.md")
     return 0
@@ -178,6 +182,10 @@ def cmd_list(args):
 # ----------------------------------------------------------------- command line
 
 
+def comma_list(text):
+    return [item.strip() for item in text.split(",") if item.strip()]
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="codenotes", description="Plain Markdown notes about a codebase, and a small search."
@@ -190,6 +198,9 @@ def build_parser():
 
     p = commands.add_parser("new", help="write a note")
     p.add_argument("title")
+    p.add_argument("--tags", type=comma_list, default=[], help="words people would search for: a,b")
+    p.add_argument("--files", type=comma_list, default=[], help="paths, folders or globs it is about: a,b")
+    p.add_argument("--body", help="the note's text, or - to read it from standard input")
     p.set_defaults(run=cmd_new)
 
     p = commands.add_parser("list", help="list every note")
