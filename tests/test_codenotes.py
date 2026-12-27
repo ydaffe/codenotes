@@ -121,5 +121,13 @@ class Notes(Case):
         self.assertTrue(text.endswith("---\n\npiped text\n"))
 
 
+class Terms(unittest.TestCase):
+    def test_identifiers_are_split(self):
+        self.assertEqual(
+            set(codenotes.terms("parseHTTPHeader max_size v2")),
+            {"parsehttpheader", "parse", "http", "header", "max_size", "max", "size", "v2", "v", "2"},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

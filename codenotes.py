@@ -127,6 +127,24 @@ def load_notes(root):
     return [load_note(path, folder) for path in paths]
 
 
+# -------------------------------------------------------------------- searching
+
+
+WORD = re.compile(r"\w+")
+PIECE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[^\W\d_A-Z]+|\d+")
+
+
+def terms(text):
+    """Search terms in a text. parseHTTPHeader gives itself plus parse, http, header."""
+    found = []
+    for word in WORD.findall(text):
+        pieces = PIECE.findall(word)
+        if len(pieces) > 1:
+            found.append(word.lower())
+        found += [piece.lower() for piece in pieces]
+    return found
+
+
 # --------------------------------------------------------------------- commands
 
 
