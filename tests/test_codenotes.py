@@ -328,6 +328,30 @@ class Code(Case):
             self.assertEqual(self.paths("load"), plain)
             self.assertEqual(self.paths("-e"), [])
 
+    def test_definitions_come_first(self):
+        out = self.run_cli("where", "load")[1]
+        self.assertIn("defined (1):\n  lib.py:1", out)
+        self.assertIn("used (2):", out)
+
+    def test_order(self):
+        self.file("a_test.py", "def load():\n")
+        self.file("README.md", "def load(): is an example\n")
+        self.file("zoo.py", "class Zoo:\n    def load(self):\n")
+        order = [line.path for line in codenotes.find_in_code(self.root, "load")]
+        self.assertEqual(order, ["lib.py", "zoo.py", "a_test.py", "app/main.py", "app/main.py", "README.md"])
+        self.assertIn("defined (3):\n  zoo.py:2", self.run_cli("where", "Zoo.load")[1])
+
+    def test_what_counts_as_a_definition(self):
+        yes = ["def go(self):", "async def go():", "class go(Base):", "func (s *Srv) go(x int) {", "pub fn go<T>() {",
+               "export const go = 1", "go = 5", "go: int = 5", "  go: function () {", "public static List<X> go(int a) {",
+               "CREATE TABLE go (", "#define go 1", "export default function go() {", "  go = async () => {",
+               "function go() {", "interface go {", "void Server::go(int x) {"]
+        no = ["go()", "return go(x)", "x = go(y)", "if go == 1:", "go == 1", "await go()", "import go", "  go = 5",
+              "new go(", "# we go(there)", "self.go(x)", "foo(go=1)", "let x = go", "  lambda: go(1),", "Ensure all go (i.e. string) models resolve.", "the default type go is",
+              "def gone():", "int x = go(1);"]
+        self.assertEqual([t for t in yes if not codenotes.is_definition("go", t)], [])
+        self.assertEqual([t for t in no if codenotes.is_definition("go", t)], [])
+
 
 if __name__ == "__main__":
     unittest.main()

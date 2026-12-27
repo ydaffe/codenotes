@@ -447,10 +447,45 @@ class Line:
     path: str
     number: int
     text: str
+    defines: bool = False
+
+
+MODIFIERS = (
+    r"export|default|declare|public|private|protected|internal|static|final|abstract|sealed|open|data|"
+    r"partial|inline|virtual|override|async|suspend|unsafe|extern|const|readonly|local|pub(?:\([^)]*\))?"
+)
+KEYWORDS = (
+    r"def|class|function\*?|fn|func|interface|struct|enum|union|trait|type|impl|module|mod|"
+    r"namespace|macro_rules!|const|let|var|val|static|record|object|protocol|extension|sub|"
+    r"#\s*define|(?i:create\s+(?:or\s+replace\s+)?(?:table|view|function|procedure))"
+)
+NOT_A_TYPE = r"(?!\s*(?:return|else|new|throw|await|yield|case|in|not|and|or|if|while|assert|raise|lambda)\b)"
+
+
+PROSE = re.compile(r"\.(md|mdx|rst|txt|adoc|po|pot|json|ya?ml|lock|csv|svg|html?)$", re.I)
+
+
+def reading_order(line):
+    """Definitions, then code, then tests (full of fakes with real names), then documents."""
+    kind = 2 if PROSE.search(line.path) else 1 if re.search(r"(^|[/_.])(tests?|spec)([/_.]|$)", line.path, re.I) else 0
+    return not line.defines, kind, line.path, line.number
+
+
+def is_definition(name, text):
+    """A guess from one line, for any common language. Good enough to sort by, not a parser."""
+    name = re.escape(name)
+    return bool(
+        re.match(rf"\s*(?:(?:{MODIFIERS})\s+)*(?:{KEYWORDS})\s+(?:\([^)]*\)\s*)?(?:[\w.]+[.:]+)?{name}(?!\w)", text)
+        # name = ... at the left margin, and `name = (` or `name: function` inside objects
+        or re.match(rf"{name}\s*(?::[^=]+)?=(?!=)", text)
+        or re.match(rf"\s*(?:async\s+)?{name}\s*[:=]\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>)", text)
+        # public static int name(...) {
+        or re.match(rf"{NOT_A_TYPE}\s*(?:[\w<>\[\],.*&:?]+\s+)+[*&]?(?:\w+::)*{name}\s*\((?:[^;]*[{{(,)])?\s*$", text)
+    )
 
 
 def find_in_code(root, name):
-    """Every line that uses a name as a whole word. Reads the files, so it is never stale."""
+    """Lines that use a name as a whole word, definitions first. Never stale: it reads the files."""
     out = git(root, "grep", "--untracked", "-I", "-n", "-z", "-w", "-F", "-e", name, "--", ".", f":!{NOTES}")
     if out is not None:
         lines = []
@@ -460,6 +495,9 @@ def find_in_code(root, name):
                 lines.append(Line(parts[0], int(parts[1]), parts[2].rstrip()))
     else:
         lines = scan(root, name)
+    for line in lines:
+        line.defines = not PROSE.search(line.path) and is_definition(name, line.text)
+    lines.sort(key=reading_order)
     return lines
 
 
@@ -645,17 +683,25 @@ def cmd_for(args):
 def cmd_where(args):
     root = find_root()
     # Class.method and module::name are searched by their last part.
-    name = re.split(r"\.|::|#", args.name.rstrip("()"))[-1]
+    *owner, name = re.split(r"\.|::|#", args.name.rstrip("()"))
     if not name:
         raise Problem("give one name, such as parse_config or Session.close")
     lines = find_in_code(root, name)
     if not lines:
         print(f"nothing in the code is called {name}")
         return 1
-    for line in lines[: args.limit]:
-        print(show_line(line))
-    if len(lines) > args.limit:
-        print(f"({len(lines) - args.limit} more)")
+    if owner and owner[-1]:  # and the files that define Class come first
+        homes = {line.path for line in find_in_code(root, owner[-1]) if line.defines}
+        lines.sort(key=lambda line: line.path not in homes)
+    defined = [line for line in lines if line.defines]
+    used = [line for line in lines if not line.defines]
+    for label, group in (("defined", defined), ("used", used)):
+        if group:
+            print(f"{label} ({len(group)}):")
+            for line in group[: args.limit]:
+                print(f"  {show_line(line)}")
+            if len(group) > args.limit:
+                print(f"  ({len(group) - args.limit} more)")
     return 0
 
 
