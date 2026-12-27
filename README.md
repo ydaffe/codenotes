@@ -64,7 +64,8 @@ Search then tries each one:
 | `search WORDS` | The best paragraphs from your notes, within a token budget. Give several wordings as `login / sign in`. If the notes say little, it also shows matching definitions in the code. |
 | `where NAME` | Where a function or class is defined and used, read from the code itself |
 | `for FILE` | Notes that cover a file |
-| `check` | Notes whose code changed, plus broken links. Exits 1 if there are any, so it works in CI |
+| `check` | Notes whose code changed, plus broken links. Exits 1 if there are any, so it works in CI. Also reminds you of old notes that name no files |
+| `changes NOTE` | What changed in the code since the note was last checked. Needs git |
 | `verify NOTE` | Says you re-read a note and it is still right |
 | `suggest` | Files that change often and have no note |
 | `show`, `list`, `new`, `init`, `agent` | As named. Each has `--help` |

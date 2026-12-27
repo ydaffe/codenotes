@@ -75,7 +75,7 @@ def walk(folder):
             yield Path(base) / name
 
 
-def git(root, *args):
+def git(root, *args, raw=False):
     """Output of a git command run in root, or None when git cannot help."""
     try:
         done = subprocess.run(
@@ -85,7 +85,7 @@ def git(root, *args):
         return None
     # git grep exits 1 for "nothing found", which is an answer.
     if done.returncode == 0 or (args[0] == "grep" and done.returncode == 1):
-        return done.stdout.decode("utf-8", "replace")
+        return done.stdout if raw else done.stdout.decode("utf-8", "replace")
     return None
 
 
@@ -253,20 +253,25 @@ def fingerprint(root, pattern):
     The pattern itself is hashed too, so entries can be reordered by hand. Line
     endings are evened out, so a Windows checkout does not look like a change.
     """
-    files = covered(root, pattern)
+    root = root.resolve()
+    return digest(pattern, [(p.relative_to(root).as_posix(), p.read_bytes()) for p in covered(root, pattern)])
+
+
+def digest(pattern, files):
+    """The fingerprint of some (path, bytes) pairs, which may come from disk or from git."""
     if not files:
         return None
     total = hashlib.sha256(pattern.encode())
     name = pattern.partition("#")[2]
     if name:  # src/auth.py#Session.close watches that one definition, not the whole file
-        blocks = [block(path.read_text(encoding="utf-8", errors="replace"), name) for path in files]
+        blocks = [block(data.decode("utf-8", "replace"), name) for _, data in files]
         if not any(blocks):
             return None
         total.update("\0".join(filter(None, blocks)).encode())
         return total.hexdigest()[:10]
-    for path in files:
-        total.update(path.relative_to(root.resolve()).as_posix().encode() + b"\0")
-        total.update(hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).digest())
+    for path, data in files:
+        total.update(path.encode() + b"\0")
+        total.update(hashlib.sha256(data.replace(b"\r\n", b"\n")).digest())
     return total.hexdigest()[:10]
 
 
@@ -315,6 +320,22 @@ def drift(root, note):
         elif now not in note.seen:
             problems.append(f"{pattern} changed" + (f" since {note.checked}" if note.checked else ""))
     return problems
+
+
+def checked_version(root, note, pattern):
+    """The text a note was last checked against, found in git by its fingerprint.
+
+    Nothing about git is stored in the note. A commit id would be lost in a rebase or a
+    squash merge, and `verify` usually runs before the change it approves is committed.
+    """
+    path, _, name = pattern.partition("#")
+    commits = git(root, "log", "-200", "--format=%H", "--", f":(literal){path}")
+    for commit in (commits or "").split():
+        data = git(root, "show", f"{commit}:./{path}", raw=True)
+        if data is not None and digest(pattern, [(path, data)]) in note.seen:
+            text = data.decode("utf-8", "replace")
+            return block(text, name) if name else text
+    return None
 
 
 # -------------------------------------------------------------------- searching
@@ -644,8 +665,7 @@ def cmd_new(args):
         end = text.find("\n---", 3)
         text = (text[: end + 4] if end > 0 else "") + "\n\n" + body.strip() + "\n"
     write(path, text)
-    if args.files:
-        stamp(root, load_note(path, root / NOTES))
+    stamp(root, load_note(path, root / NOTES))
     print(f"{NOTES}/{slug}.md")
     return 0
 
@@ -665,6 +685,8 @@ def cmd_search(args):
     typed = " ".join(args.query)
     query = add_wordings(typed, load_same_words(root))
     hits = rank(load_notes(root), query)[: args.limit]
+    # A stale note is still shown, but a current one that matches nearly as well goes first.
+    hits.sort(key=lambda hit: hit.score * (0.7 if drift(root, hit.note) else 1), reverse=True)
     if args.json:
         print(json.dumps([
             {
@@ -741,6 +763,20 @@ def cmd_verify(args):
     return 0
 
 
+OLD_AFTER_DAYS = 90
+
+
+def untied_and_old(note):
+    """True for a note that names no files and that nobody has confirmed for a while."""
+    if note.files:
+        return False
+    try:
+        checked = datetime.date(*map(int, note.checked.split("-")))
+    except (TypeError, ValueError):
+        return True
+    return (datetime.date.today() - checked).days > OLD_AFTER_DAYS
+
+
 def cmd_check(args):
     root = find_root()
     notes = load_notes(root)
@@ -754,8 +790,43 @@ def cmd_check(args):
         for problem in problems:
             print(f"{note.slug}: {problem}")
         count += bool(problems)
+    # Only a reminder: a check that starts to fail because time passed would break CI for no reason.
+    old = [note.slug for note in notes if untied_and_old(note)]
+    if old:
+        print(f"no files named, and not confirmed in {OLD_AFTER_DAYS} days: {', '.join(old)}")
     print(f"{len(notes)} notes, {count} to look at")
     return 1 if count else 0
+
+
+def cmd_changes(args):
+    """What changed in the code since a note was checked, to judge whether it still holds."""
+    root = find_root()
+    note = get_note(load_notes(root), args.note)
+    if not drift(root, note):
+        print(f"{note.slug}: nothing it covers has changed")
+        return 0
+    left = args.budget
+    for pattern in note.files:
+        now = fingerprint(root, pattern)
+        if now in note.seen:
+            continue
+        path, _, name = pattern.partition("#")
+        old = checked_version(root, note, pattern) if (root / path).is_file() else None
+        if old is None or now is None:
+            print(f"## {pattern}: {'no longer exists' if now is None else 'changed'}")
+            # Midnight is spelled out because git reads a bare date as that day at the current time.
+            since = [f"--since={note.checked}T00:00:00"] if note.checked else []
+            where = f":(literal){path}" if (root / path).exists() else f":(glob){path}"
+            print(git(root, "log", "-10", "--format=%h %as %s", *since, "--", where) or "(no commits to show)")
+            continue
+        new = (root / path).read_text(encoding="utf-8", errors="replace")
+        new = block(new, name) if name else new
+        lines = difflib.unified_diff(old.splitlines(), new.splitlines(), "checked", "now", lineterm="", n=2)
+        text, cut = trim("\n".join(lines), max(left, 40))
+        print(f"## {pattern}\n{text}" + (f"\n({cut} more lines)" if cut else "") + "\n")
+        left -= len(text) // 4
+    print(f"Still right? {own_command(root)} verify {note.slug}. If not, edit {NOTES}/{note.slug}.md first.")
+    return 0
 
 
 def cmd_for(args):
@@ -840,7 +911,7 @@ AGENT_BLOCK = """\
 - Before work in an area you do not know: `{command} search "login / sign in / auth"`.
   It matches words, not meaning, so give two or three wordings split by " / ".
 - To find a function or its uses: `{command} where NAME`. It reads the live code.
-- A result marked STALE may be wrong. Read the code first.
+- A result marked STALE may be wrong. See what changed first: `{command} changes NOTE`.
 - After changing code: `{command} for FILE`. Fix those notes, then `{command} verify NOTE`.
 - When you learn something that took real effort to find out, save it:
   `{command} new "Title" --tags a,b --files src/x.py#function --body "..."`.
@@ -932,6 +1003,11 @@ def build_parser():
 
     p = commands.add_parser("check", help="find notes whose code changed; exits 1 if there are any")
     p.set_defaults(run=cmd_check)
+
+    p = commands.add_parser("changes", help="what changed in the code since a note was checked")
+    p.add_argument("note")
+    p.add_argument("--budget", type=positive, default=800, help="roughly how many tokens to print (default 800)")
+    p.set_defaults(run=cmd_changes)
 
     p = commands.add_parser("verify", help="say a note is still correct")
     p.add_argument("note", nargs="+")

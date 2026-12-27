@@ -328,6 +328,62 @@ class StayingCurrent(Case):
             self.assertIn("STALE: src/a.py changed", self.run_cli(*command)[1])
         self.assertEqual(len(json.loads(self.run_cli("search", "apples", "--json")[1])[0]["stale"]), 1)
 
+    def test_stale_notes_go_after_equal_ones(self):
+        self.run_cli("new", "Apples one", "--files", "src/a.py", "--body", "fruit")
+        self.file("src/b.py", "")
+        self.run_cli("new", "Apples two", "--files", "src/b.py", "--body", "fruit")
+
+        def order():
+            return [hit["note"] for hit in json.loads(self.run_cli("search", "apples", "--json")[1])]
+
+        self.assertEqual(order(), ["apples-one", "apples-two"])
+        self.file("src/a.py", "changed")
+        self.assertEqual(order(), ["apples-two", "apples-one"])
+
+    def test_check_reminds_about_old_notes_without_files(self):
+        self.run_cli("new", "Fresh")
+        self.assertNotIn("not confirmed", self.run_cli("check")[1])
+        self.note("old", "text", checked="2020-01-01")
+        self.note("undated", "text")
+        self.note("tied", "text", files="src/a.py", checked="2020-01-01", seen=codenotes.fingerprint(self.root, "src/a.py"))
+        code, out = self.run_cli("check")
+        self.assertEqual(code, 0)
+        self.assertIn("not confirmed in 90 days: old, undated\n", out)
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-qm", message)
+
+    def test_changes_shows_the_difference(self):
+        self.git("init", "-q")
+        self.file("lib.py", "def go():\n    return 1\n\ndef other():\n    return 1\n")
+        self.run_cli("new", "Go", "--files", "lib.py#go")
+        self.assertIn("nothing it covers has changed", self.run_cli("changes", "go")[1])
+        self.commit("first")
+        self.file("lib.py", "def go():\n    return 2\n\ndef other():\n    return 2\n")
+        self.commit("second")
+        self.git("commit", "--amend", "-qm", "rewritten")
+        out = self.run_cli("changes", "go")[1]
+        self.assertIn("-    return 1\n+    return 2\n", out)
+        self.assertNotIn("other", out)
+        self.assertIn("verify go", out)
+
+    def test_changes_without_an_old_version(self):
+        self.run_cli("new", "A", "--files", "src/a.py")
+        self.file("src/a.py", "changed")
+        self.assertIn("no commits to show", self.run_cli("changes", "a")[1])
+
+    def test_changes_lists_commits_for_folders_and_missing_files(self):
+        self.git("init", "-q")
+        self.run_cli("new", "Both", "--files", "src/deep,src/a.py")
+        self.commit("first")
+        self.file("src/deep/b.py", "changed")
+        (self.root / "src/a.py").unlink()
+        self.commit("changed two things")
+        out = self.run_cli("changes", "both")[1]
+        self.assertIn("## src/a.py: no longer exists", out)
+        self.assertEqual(out.count("changed two things"), 2)
+
     def test_for(self):
         self.run_cli("new", "Deep things", "--files", "src/deep")
         os.chdir(self.root / "src")
