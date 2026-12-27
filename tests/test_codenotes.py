@@ -282,6 +282,14 @@ class StayingCurrent(Case):
         self.assertIn("a: links to [[gone]]", out)
         self.assertIn("b: the --- block", out)
 
+    def test_search_warns_about_stale_notes(self):
+        self.run_cli("new", "Apples", "--files", "src/a.py")
+        self.assertNotIn("STALE", self.run_cli("search", "apples")[1])
+        self.file("src/a.py", "changed")
+        for command in (("search", "apples"), ("show", "apples")):
+            self.assertIn("STALE: src/a.py changed", self.run_cli(*command)[1])
+        self.assertEqual(len(json.loads(self.run_cli("search", "apples", "--json")[1])[0]["stale"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

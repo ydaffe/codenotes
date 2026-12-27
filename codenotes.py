@@ -481,6 +481,7 @@ def cmd_search(args):
                 "heading": hit.section.heading,
                 "score": round(hit.score, 3),
                 "missing": hit.missing,
+                "stale": drift(root, hit.note),
                 "text": hit.section.text,
             }
             for hit in hits
@@ -497,6 +498,8 @@ def cmd_search(args):
         heading = f" > {hit.section.heading}" if hit.section.heading else ""
         print(f"## {hit.note.title}{heading}")
         print(f"{NOTES}/{hit.note.slug}.md:{hit.section.line}")
+        for problem in drift(root, hit.note):
+            print(f"STALE: {problem}. Check the code before trusting this.")
         if hit.missing:
             print(f"(does not mention: {', '.join(hit.missing)})")
         text, cut = trim(hit.section.text, max(left, 40))
@@ -516,6 +519,8 @@ def cmd_show(args):
     backlinks = [n.slug for n in notes if note.slug in links(n) and n is not note]
     if backlinks:
         print(f"\nlinked from: {', '.join(backlinks)}")
+    for problem in drift(root, note):
+        print(f"\nSTALE: {problem}. Check the code before trusting this.")
     return 0
 
 
