@@ -150,6 +150,13 @@ class Searching(Case):
         lines = (self.root / "notes/a.md").read_text().splitlines()
         self.assertEqual(lines[parts[1].line - 1], "## One")
 
+    def test_rare_words_count_more(self):
+        for i in range(5):
+            self.note(f"n{i}", "database database notes")
+        self.note("rare", "database webhook")
+        self.assertEqual(self.slugs("database webhook")[0], "rare")
+        self.assertEqual(self.slugs("nothinglikethis"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

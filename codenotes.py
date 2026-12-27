@@ -5,9 +5,11 @@ There is no index, no database and nothing to install besides Python 3.9+.
 Every command reads the files as they are right now.
 """
 import argparse
+import math
 import os
 import re
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -194,6 +196,40 @@ def sections(note):
             held.append(line)
     close()
     return found or [Section("", note.first_line, "")]
+
+
+@dataclass
+class Hit:
+    note: Note
+    section: Section
+    score: float
+
+
+def rank(notes, query):
+    """BM25 over sections; a note scores as much as its best section."""
+    wanted = list(dict.fromkeys(terms(query)))
+    parts = []
+    for note in notes:
+        for section in sections(note):
+            counts = Counter(terms(section.text))
+            parts.append((note, section, counts))
+    if not parts:
+        return []
+    holders = Counter()  # in how many notes a term appears
+    for term, _ in {(t, note.slug) for note, _, counts in parts for t in counts}:
+        holders[term] += 1
+    average = sum(sum(counts.values()) for _, _, counts in parts) / len(parts) or 1
+    best = {}
+    for note, section, counts in parts:
+        length = 0.4 + 0.6 * sum(counts.values()) / average
+        score = 0.0
+        for term in wanted:
+            if counts[term]:
+                rarity = math.log(1 + (len(notes) - holders[term] + 0.5) / (holders[term] + 0.5))
+                score += rarity * counts[term] * 2.2 / (counts[term] + 1.2 * length)
+        if score and (note.slug not in best or score > best[note.slug].score):
+            best[note.slug] = Hit(note, section, score)
+    return sorted(best.values(), key=lambda hit: (-hit.score, hit.note.slug))
 
 
 # --------------------------------------------------------------------- commands
