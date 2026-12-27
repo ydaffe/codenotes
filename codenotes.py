@@ -602,6 +602,7 @@ def cmd_search(args):
         return 0 if hits else 1
     if not hits:
         print(f"no note mentions: {query}")
+        search_code_instead(root, query)
         return 1
     left = args.budget
     for shown, hit in enumerate(hits):
@@ -621,7 +622,18 @@ def cmd_search(args):
             print(f"({cut} more lines in the file)")
         print()
         left -= len(text) // 4 + 25
+    asked = {w.lower() for w in WORD.findall(query)} - STOPWORDS
+    if len(hits[0].missing) * 2 >= max(1, len(asked)):  # the best note is a weak match
+        search_code_instead(root, query)
     return 0
+
+
+def search_code_instead(root, query):
+    """When the notes have little to say, point at definitions named in the question."""
+    words = [w for w in re.findall(r"\w+", query) if len(w) > 2 and w.lower() not in STOPWORDS]
+    for word in list(dict.fromkeys(words))[:6]:
+        for line in [found for found in find_in_code(root, word) if found.defines][:3]:
+            print(f"in the code: {show_line(line)}")
 
 
 def cmd_show(args):

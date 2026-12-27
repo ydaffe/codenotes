@@ -352,6 +352,14 @@ class Code(Case):
         self.assertEqual([t for t in yes if not codenotes.is_definition("go", t)], [])
         self.assertEqual([t for t in no if codenotes.is_definition("go", t)], [])
 
+    def test_search_falls_back_to_the_code(self):
+        self.file("lib.py", "def load_config():\n    pass\n")
+        for note_exists in (True, False):  # first a weak match on "load", then no match
+            code, out = self.run_cli("search", "what", "does", "load_config", "do")
+            self.assertEqual(code, 0 if note_exists else 1)
+            self.assertIn("in the code: lib.py:1  def load_config():", out)
+            (self.root / "notes/n.md").unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()
