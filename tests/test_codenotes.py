@@ -477,9 +477,9 @@ class Code(Case):
         yes = ["def go(self):", "async def go():", "class go(Base):", "func (s *Srv) go(x int) {", "pub fn go<T>() {",
                "export const go = 1", "go = 5", "go: int = 5", "  go: function () {", "public static List<X> go(int a) {",
                "CREATE TABLE go (", "#define go 1", "export default function go() {", "  go = async () => {",
-               "function go() {", "interface go {", "void Server::go(int x) {"]
+               "function go() {", "interface go {", "  go() {", "  static async go(a, b = f()) {", "  go(a: number): string {", "void Server::go(int x) {"]
         no = ["go()", "return go(x)", "x = go(y)", "if go == 1:", "go == 1", "await go()", "import go", "  go = 5",
-              "new go(", "# we go(there)", "self.go(x)", "foo(go=1)", "let x = go", "  lambda: go(1),", "Ensure all go (i.e. string) models resolve.", "the default type go is",
+              "new go(", "# we go(there)", "self.go(x)", "foo(go=1)", "let x = go", "  lambda: go(1),", "go('x', function () {", "go(() => {", "if (go()) {", "Ensure all go (i.e. string) models resolve.", "the default type go is",
               "def gone():", "int x = go(1);"]
         self.assertEqual([t for t in yes if not codenotes.is_definition("go", t)], [])
         self.assertEqual([t for t in no if codenotes.is_definition("go", t)], [])
@@ -577,6 +577,28 @@ class Code(Case):
         self.file("sub/notes", "a file, not a folder")
         code, out = self.run_cli("init")
         self.assertEqual((code, out.count("\n")), (2, 1))
+
+    def test_a_definition_is_followed_to_its_real_end(self):
+        """The last line of go is always `return 1`, and z is never part of it."""
+        sources = {
+            "text at the margin": 'def go():\n    s = """\nSELECT\n"""\n    return 1\n\ndef z():\n    pass\n',
+            "preprocessor": "int go(int a) {\n#ifdef X\n  a++;\n#endif\n  return 1;\n}\nint z(void) {\n}\n",
+            "template string": "function go() {\n  const a = `\nhello\n`\n  return 1\n}\nfunction z() {\n}\n",
+            "brace on its own line": "int go(int a)\n{\n  return 1;\n}\nint z(void)\n{\n}\n",
+            "long header": "def go(\n    a,\n) -> int:\n    return 1\n\nz = 2\n",
+            "last method of a class": "class A {\n  go() {\n    return 1\n  }\n}\nclass z {\n}\n",
+            "lone quotes": "def go():\n    a = \"\'\'\'\"\n    return 1\n\ndef z():\n    pass\n",
+        }
+        for case, source in sources.items():
+            text = codenotes.block(source, "go")
+            self.assertIn("return 1", text, case)
+            self.assertNotIn("z", text, case)
+            self.assertLess(text.count("}"), 2, case)
+
+    def test_decorators_belong_to_the_function(self):
+        source = '@first\n@app.get(\n    "/x",\n)\ndef go():\n    pass\n'
+        self.assertEqual(codenotes.block("a = 1\n" + source, "go"), source.rstrip())
+        self.assertEqual(codenotes.block("if a:\n    b()\ndef go():\n    pass\n", "go"), "def go():\n    pass")
 
     def test_suggest(self):
         self.git("init", "-q")

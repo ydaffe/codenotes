@@ -253,25 +253,60 @@ def covered(root, pattern):
 def span(lines, name):
     """Where one definition, such as login or Session.close, starts and ends. None when it is not there.
 
-    It runs from the definition to the next line that is indented no deeper, which holds
-    for Python and for normally formatted code with braces.
+    Decorators above it count as part of it. The end is a guess from indentation and braces,
+    which holds for Python and for normally formatted code.
     """
     start, end = 0, len(lines)
     for part in name.split("."):
         start = next((i for i in range(start, end) if is_definition(part, lines[i])), None)
         if start is None:
             return None
-        depth = len(lines[start]) - len(lines[start].lstrip())
-        stop = start + 1
-        while stop < end:
-            bare = lines[stop].lstrip()
-            if bare and len(lines[stop]) - len(bare) <= depth and bare[0] not in ")]}{":
-                break
-            stop += 1
-        end = stop
+        end = end_of(lines, start, end)
     while not lines[end - 1].strip():
         end -= 1
-    return start, end
+    return with_decorators(lines, start), end
+
+
+OPENS = re.compile(r"\{\s*(?://.*|/\*.*\*/\s*)?$")
+DIRECTIVE = re.compile(r"#\s*(?:if|ifdef|ifndef|elif|else|endif|define|undef|pragma|include|error)\b")
+
+
+def indent(line):
+    return len(line) - len(line.lstrip())
+
+
+def end_of(lines, start, limit, strings=True):
+    """The line after a definition: its closing brace, or the next line indented no deeper."""
+    depth, braced, quote = indent(lines[start]), False, None
+    for i in range(start, limit):
+        line, bare = lines[i], lines[i].strip()
+        if i > start and bare and not quote and indent(line) <= depth:
+            if bare[0] == "}" and (braced or indent(line) == depth):
+                return i + 1
+            # Inside braces, or in C between #if and #endif, text may sit at the margin.
+            if not braced and not DIRECTIVE.match(bare) and bare[0] not in ")]{":
+                return i
+        if not quote and (i == start or indent(line) <= depth) and OPENS.search(line):
+            braced = True
+        for mark in re.findall(r"\"\"\"|\'\'\'", line) if strings else ():
+            quote = None if quote == mark else quote or mark
+    # A quote that never closes was not really a string, so look again without them.
+    return end_of(lines, start, limit, strings=False) if quote else limit
+
+
+def with_decorators(lines, start):
+    depth, top, i = indent(lines[start]), start, start - 1
+    while i >= 0 and lines[i].strip() and indent(lines[i]) >= depth:
+        bare = lines[i].strip()
+        if indent(lines[i]) == depth:
+            if bare[0] == "@":
+                top = i
+            elif bare[0] != ")":
+                break
+        elif top == i + 1 or start == i + 1:
+            break  # deeper lines only belong here inside a decorator's brackets
+        i -= 1
+    return top
 
 
 def block(text, name):
@@ -617,6 +652,8 @@ def is_definition(name, text):
         # name = ... at the left margin, and `name = (` or `name: function` inside objects
         or re.match(rf"{name}\s*(?::[^=]+)?=(?!=)", text)
         or re.match(rf"\s*(?:async\s+)?{name}\s*[:=]\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>)", text)
+        # name(...) { as a method in a JavaScript class
+        or re.match(rf"\s*(?:(?:static|async|get|set|{MODIFIERS})\s+)*[*#]?{name}\s*\((?:[^()]|\([^()]*\))*\)[^(){{}};=]*\{{\s*$", text)
         # public static int name(...) {
         or re.match(rf"{NOT_A_TYPE}\s*(?:[\w<>\[\],.*&:?]+\s+)+[*&]?(?:\w+::)*{name}\s*\((?:[^;]*[{{(,)])?\s*$", text)
     )
