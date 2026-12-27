@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codenotes"
+description = "Plain Markdown notes about a codebase, and one small script to search them"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+dependencies = []
+dynamic = ["version"]
+
+[project.scripts]
+codenotes = "codenotes:main"
+
+[tool.setuptools]
+py-modules = ["codenotes"]
+
+[tool.setuptools.dynamic]
+version = { attr = "codenotes.__version__" }
