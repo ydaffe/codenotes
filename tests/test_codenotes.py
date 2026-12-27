@@ -384,6 +384,23 @@ class Code(Case):
         self.assertEqual(path.read_text(), once + "\nafter\n")
         self.assertFalse((self.root / "CLAUDE.md").exists())
 
+    def test_a_note_can_watch_one_definition(self):
+        source = "import os\n\nclass A:\n    def go(\n        self,\n    ):\n        return 1\n\n    def other(self):\n        return 2\n\ndef go():\n    pass\n"
+        self.file("lib.py", source)
+        self.run_cli("new", "Go", "--files", "lib.py#A.go")
+        self.file("lib.py", "# moved down\n" + source.replace("return 2", "return 3"))
+        self.assertEqual(self.run_cli("check")[0], 0)
+        self.assertEqual(self.run_cli("for", "lib.py")[0], 0)
+        self.file("lib.py", source.replace("return 1", "return 9"))
+        self.assertIn("lib.py#A.go changed", self.run_cli("check")[1])
+        self.file("lib.py", "x = 1\n")
+        self.assertIn("lib.py#A.go no longer exists", self.run_cli("check")[1])
+        self.assertEqual(self.run_cli("new", "T", "--files", "lib.py#nope")[0], 2)
+
+    def test_block_with_braces(self):
+        text = "function a() {\n  if (x) {\n    y()\n  }\n}\n\nfunction b() {\n}\n"
+        self.assertEqual(codenotes.block(text, "a"), "function a() {\n  if (x) {\n    y()\n  }\n}")
+
 
 if __name__ == "__main__":
     unittest.main()

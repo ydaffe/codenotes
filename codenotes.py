@@ -210,6 +210,7 @@ def links(note):
 def covered(root, pattern):
     """The files a `files:` entry stands for: a path, a folder or a glob like src/**/*.py."""
     root = root.resolve()
+    pattern = pattern.partition("#")[0]
     pattern = pattern.replace("\\", "/").rstrip("/")
     if not pattern or pattern.startswith("/") or ":" in pattern or ".." in pattern.split("/"):
         return []  # a note may only point inside its own project
@@ -223,6 +224,28 @@ def covered(root, pattern):
     return sorted(p for p in found if root in p.resolve().parents and "__pycache__" not in p.parts)
 
 
+def block(text, name):
+    """The source of one definition, such as login or Session.close. None when it is not there.
+
+    It runs from the definition to the next line that is indented no deeper, which holds
+    for Python and for normally formatted code with braces.
+    """
+    for part in name.split("."):
+        lines = text.splitlines()
+        start = next((i for i, line in enumerate(lines) if is_definition(part, line)), None)
+        if start is None:
+            return None
+        depth = len(lines[start]) - len(lines[start].lstrip())
+        end = start + 1
+        while end < len(lines):
+            bare = lines[end].lstrip()
+            if bare and len(lines[end]) - len(bare) <= depth and bare[0] not in ")]}{":
+                break
+            end += 1
+        text = "\n".join(lines[start:end]).rstrip()
+    return text
+
+
 def fingerprint(root, pattern):
     """A short hash of what a `files:` entry holds now, or None when it matches nothing.
 
@@ -233,6 +256,13 @@ def fingerprint(root, pattern):
     if not files:
         return None
     total = hashlib.sha256(pattern.encode())
+    name = pattern.partition("#")[2]
+    if name:  # src/auth.py#Session.close watches that one definition, not the whole file
+        blocks = [block(path.read_text(encoding="utf-8", errors="replace"), name) for path in files]
+        if not any(blocks):
+            return None
+        total.update("\0".join(filter(None, blocks)).encode())
+        return total.hexdigest()[:10]
     for path in files:
         total.update(path.relative_to(root.resolve()).as_posix().encode() + b"\0")
         total.update(hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).digest())
@@ -552,8 +582,8 @@ def cmd_new(args):
     if path.exists():
         raise Problem(f"{NOTES}/{slug}.md already exists. Add to it instead of starting another")
     for pattern in args.files:
-        if not covered(root, pattern):
-            raise Problem(f"no file matches '{pattern}' (paths start at {root})")
+        if fingerprint(root, pattern) is None:
+            raise Problem(f"nothing matches '{pattern}' (paths start at {root})")
     text = (root / NOTES / TEMPLATE).read_text(encoding="utf-8")
     values = {"title": args.title, "tags": ", ".join(args.tags), "files": ", ".join(args.files)}
     for key, value in values.items():
@@ -759,7 +789,7 @@ AGENT_BLOCK = """\
 - A result marked STALE may be wrong. Read the code first.
 - After changing code: `{command} for FILE`. Fix those notes, then `{command} verify NOTE`.
 - When you learn something that took real effort to find out, save it:
-  `{command} new "Title" --tags a,b --files src/x.py --body "..."`.
+  `{command} new "Title" --tags a,b --files src/x.py#function --body "..."`.
   Never save what a quick look at the code would show.
 {end}
 """
@@ -819,7 +849,7 @@ def build_parser():
     p = commands.add_parser("new", help="write a note")
     p.add_argument("title")
     p.add_argument("--tags", type=comma_list, default=[], help="words people would search for: a,b")
-    p.add_argument("--files", type=comma_list, default=[], help="paths, folders or globs it is about: a,b")
+    p.add_argument("--files", type=comma_list, default=[], help="what it is about: a.py,src/api,lib/b.py#function")
     p.add_argument("--body", help="the note's text, or - to read it from standard input")
     p.set_defaults(run=cmd_new)
 
