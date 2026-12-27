@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -252,6 +253,14 @@ class StayingCurrent(Case):
     def test_new_refuses_a_path_that_does_not_exist(self):
         self.assertEqual(self.run_cli("new", "T", "--files", "src/typo.py")[0], 2)
         self.assertFalse((self.root / "notes/t.md").exists())
+
+    def test_verify_only_touches_its_own_keys(self):
+        path = self.note("a", "body  \n\ntext", title="A", files="src/a.py", owner="me")
+        self.assertEqual(self.run_cli("verify", "a")[0], 0)
+        text = path.read_text()
+        self.assertRegex(text, r"^---\ntitle: A\nfiles: src/a.py\nowner: me\nchecked: \S+\nseen: \w{10}\n---\nbody  \n\ntext\n$")
+        self.run_cli("verify", "a")
+        self.assertEqual(len(re.findall("seen:", path.read_text())), 1)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ There is no index, no database and nothing to install besides Python 3.9+.
 Every command reads the files as they are right now.
 """
 import argparse
+import datetime
 import difflib
 import hashlib
 import json
@@ -206,6 +207,39 @@ def fingerprint(root, pattern):
     return total.hexdigest()[:10]
 
 
+def set_meta(path, values):
+    """Change some frontmatter keys in place and leave every other line alone."""
+    text = path.read_bytes().decode("utf-8-sig")
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        lines = ["---", "---", ""] + lines
+    end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
+    if end is None:
+        raise Problem(f"{path.name}: the --- block at the top is never closed")
+    kept, dropping = [], False
+    for line in lines[1:end]:
+        key = line.partition(":")[0].strip().lower()
+        if line.strip().startswith("- "):
+            if dropping:
+                continue
+        else:
+            dropping = key in values
+            if dropping:
+                continue
+        kept.append(line)
+    kept += [f"{key}: {value}" for key, value in values.items() if value]
+    write(path, "\n".join(["---", *kept, *lines[end:]]) + "\n")
+
+
+def stamp(root, note):
+    """Record that the note was true for its files as they are today."""
+    prints = [fingerprint(root, pattern) for pattern in note.files]
+    set_meta(note.path, {
+        "checked": datetime.date.today().isoformat(),
+        "seen": ", ".join(p for p in prints if p),
+    })
+
+
 # -------------------------------------------------------------------- searching
 
 
@@ -400,6 +434,8 @@ def cmd_new(args):
         end = text.find("\n---", 3)
         text = (text[: end + 4] if end > 0 else "") + "\n\n" + body.strip() + "\n"
     write(path, text)
+    if args.files:
+        stamp(root, load_note(path, root / NOTES))
     print(f"{NOTES}/{slug}.md")
     return 0
 
@@ -466,6 +502,15 @@ def cmd_show(args):
     return 0
 
 
+def cmd_verify(args):
+    root = find_root()
+    notes = load_notes(root)
+    for note in [get_note(notes, name) for name in args.note]:
+        stamp(root, note)
+        print(f"{note.slug}: marked as correct today")
+    return 0
+
+
 # ----------------------------------------------------------------- command line
 
 
@@ -510,6 +555,10 @@ def build_parser():
 
     p = commands.add_parser("list", help="list every note")
     p.set_defaults(run=cmd_list)
+
+    p = commands.add_parser("verify", help="say a note is still correct")
+    p.add_argument("note", nargs="+")
+    p.set_defaults(run=cmd_verify)
     return parser
 
 
