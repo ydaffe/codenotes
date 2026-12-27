@@ -5,6 +5,7 @@ There is no index, no database and nothing to install besides Python 3.9+.
 Every command reads the files as they are right now.
 """
 import argparse
+import difflib
 import math
 import os
 import re
@@ -239,6 +240,10 @@ def rank(notes, query):
     holders = Counter()  # in how many notes a term appears
     for term, _ in {(t, note.slug) for note, _, counts in parts for t in counts}:
         holders[term] += 1
+    # A term no note contains is probably a typo, so try the nearest one that exists.
+    for i, term in enumerate(wanted):
+        if term not in holders and len(term) > 3:
+            wanted[i] = (difflib.get_close_matches(term, holders, 1, 0.8) or [term])[0]
     average = sum(sum(counts.values()) for _, _, counts in parts) / len(parts) or 1
     best = {}
     present = {}

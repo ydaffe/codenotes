@@ -181,6 +181,10 @@ class Searching(Case):
         self.assertEqual(self.slugs("webhook signature"), ["both", "one"])
         self.assertIn("does not mention: signature)", self.run_cli("search", "webhook signature")[1])
 
+    def test_typos(self):
+        self.note("a", "authentication tokens")
+        self.assertEqual(self.slugs("authentcation"), ["a"])
+
 
 if __name__ == "__main__":
     unittest.main()
