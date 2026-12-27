@@ -85,5 +85,17 @@ class Parsing(Case):
         self.assertEqual((second.slug, second.title), ("sub/b", "From heading"))
 
 
+class Notes(Case):
+    def setUp(self):
+        super().setUp()
+        self.run_cli("init")
+
+    def test_list(self):
+        self.note("a", "text", title="A", tags="x, y")
+        out = self.run_cli("list")[1]
+        self.assertIn("a  A  [x, y]", out)
+        self.assertIn("1 notes", out)
+
+
 if __name__ == "__main__":
     unittest.main()

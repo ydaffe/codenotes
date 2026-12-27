@@ -142,6 +142,16 @@ def cmd_init(args):
     return 0
 
 
+def cmd_list(args):
+    root = find_root()
+    notes = load_notes(root)
+    for note in notes:
+        print(f"{note.slug}  {note.title}" + (f"  [{', '.join(note.tags)}]" if note.tags else ""))
+    size = sum(note.path.stat().st_size for note in notes)
+    print(f"{len(notes)} notes, {size / 1024:.1f} KB")
+    return 0
+
+
 # ----------------------------------------------------------------- command line
 
 
@@ -154,6 +164,9 @@ def build_parser():
 
     p = commands.add_parser("init", help="start a notes/ folder here")
     p.set_defaults(run=cmd_init)
+
+    p = commands.add_parser("list", help="list every note")
+    p.set_defaults(run=cmd_list)
     return parser
 
 
