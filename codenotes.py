@@ -22,6 +22,7 @@ __version__ = "0.1.0"
 
 NOTES = "notes"
 TEMPLATE = "_template.md"  # marks the project root, and is what `new` copies
+SAME_WORDS = "_words.md"  # optional lines such as: login = sign in, SSO
 
 DEFAULT_TEMPLATE = """\
 ---
@@ -373,6 +374,37 @@ def query_terms(query):
     return list(dict.fromkeys(terms(" ".join(words) or query)))
 
 
+def load_same_words(root):
+    """Groups of words that mean the same in this project, from notes/_words.md."""
+    path = root / NOTES / SAME_WORDS
+    if not path.is_file():
+        return []
+    groups = []
+    for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        first, equals, rest = line.strip().lstrip("-*").partition("=")
+        group = [phrase.strip() for phrase in [first, *rest.split(",")] if phrase.strip()]
+        if equals and len(group) > 1:
+            groups.append(group)
+    return groups
+
+
+def add_wordings(query, groups):
+    """Repeat a query once for each phrase that means the same as one in it."""
+    wordings = [w.strip() for w in re.split(r"\s/\s", query) if w.strip()]
+    for wording in list(wordings):
+        words = WORD.findall(wording)
+        stems = [stem(word.lower()) for word in words]
+        for group in groups:
+            for phrase in group:
+                wanted = [stem(word.lower()) for word in WORD.findall(phrase)]
+                size = len(wanted)
+                at = next((i for i in range(len(stems)) if size and stems[i:i + size] == wanted), None)
+                if at is not None:
+                    others = [other for other in group if other != phrase]
+                    wordings += [" ".join([*words[:at], other, *words[at + size:]]) for other in others]
+    return " / ".join(dict.fromkeys(wordings))
+
+
 @dataclass
 class Section:
     heading: str
@@ -408,11 +440,16 @@ class Hit:
     section: Section
     score: float
     missing: list  # words of the query that appear nowhere in the note
+    wording: str = ""  # which of the wordings found it
 
 
 def rank(notes, query):
-    """BM25 over sections; a note scores as much as its best section."""
-    wanted = query_terms(query)
+    """BM25 over sections; a note scores as much as its best section.
+
+    "login / sign in" is two wordings of one question. Each is scored on its own and a
+    note keeps its best, so an extra wording can only add results, never push one down.
+    """
+    wordings = [w.strip() for w in re.split(r"\s/\s", query) if w.strip()]
     parts = []
     for note in notes:
         # Words in the title and tags say what a note is about, so they count extra.
@@ -431,9 +468,22 @@ def rank(notes, query):
     holders = Counter()  # in how many notes a term appears
     for term, _ in {(t, note.slug) for note, _, counts in parts for t in counts}:
         holders[term] += 1
+    best = {}
+    for wording in wordings:
+        # With several wordings, one that finds nothing is no typo. "login" must not become "logic".
+        for hit in rank_wording(parts, holders, len(notes), wording, fix_typos=len(wordings) == 1):
+            if hit.note.slug not in best or hit.score > best[hit.note.slug].score:
+                best[hit.note.slug] = hit
+    return sorted(best.values(), key=lambda hit: (-hit.score, hit.note.slug))
+
+
+def rank_wording(parts, holders, note_count, query, fix_typos):
+    wanted = query_terms(query)
+    if not wanted:
+        return []
     # A term no note contains is probably a typo, so try the nearest one that exists.
     for i, term in enumerate(wanted):
-        if term not in holders and len(term) > 3:
+        if fix_typos and term not in holders and len(term) > 3:
             wanted[i] = (difflib.get_close_matches(term, holders, 1, 0.8) or [term])[0]
     average = sum(sum(counts.values()) for _, _, counts in parts) / len(parts) or 1
     best = {}
@@ -443,18 +493,18 @@ def rank(notes, query):
         score = 0.0
         for term in wanted:
             if counts[term]:
-                rarity = math.log(1 + (len(notes) - holders[term] + 0.5) / (holders[term] + 0.5))
+                rarity = math.log(1 + (note_count - holders[term] + 0.5) / (holders[term] + 0.5))
                 score += rarity * counts[term] * 2.2 / (counts[term] + 1.2 * length)
                 present.setdefault(note.slug, set()).add(term)
         if score and (note.slug not in best or score > best[note.slug].score):
-            best[note.slug] = Hit(note, section, score, [])
+            best[note.slug] = Hit(note, section, score, [], query)
     # A note matching every word beats one that repeats a single word many times.
     typed = {term: word.lower() for word in WORD.findall(query) for term in terms(word)}
     for hit in best.values():
         missing = [t for t in wanted if t not in present[hit.note.slug]]
         hit.score *= 1 - len(missing) / len(wanted)
         hit.missing = list(dict.fromkeys(typed.get(t, t) for t in missing))
-    return sorted(best.values(), key=lambda hit: (-hit.score, hit.note.slug))
+    return list(best.values())
 
 
 def trim(text, tokens):
@@ -612,7 +662,8 @@ def cmd_list(args):
 
 def cmd_search(args):
     root = find_root()
-    query = " ".join(args.query)
+    typed = " ".join(args.query)
+    query = add_wordings(typed, load_same_words(root))
     hits = rank(load_notes(root), query)[: args.limit]
     if args.json:
         print(json.dumps([
@@ -644,6 +695,8 @@ def cmd_search(args):
         print(f"{NOTES}/{hit.note.slug}.md:{hit.section.line}")
         for problem in drift(root, hit.note):
             print(f"STALE: {problem}. Check the code before trusting this.")
+        if hit.wording != typed:
+            print(f"(found as: {hit.wording})")
         if hit.missing:
             print(f"(does not mention: {', '.join(hit.missing)})")
         text, cut = trim(hit.section.text, max(left, 40))
@@ -652,7 +705,7 @@ def cmd_search(args):
             print(f"({cut} more lines in the file)")
         print()
         left -= len(text) // 4 + 25
-    asked = {w.lower() for w in WORD.findall(query)} - STOPWORDS
+    asked = {w.lower() for w in WORD.findall(hits[0].wording)} - STOPWORDS
     if len(hits[0].missing) * 2 >= max(1, len(asked)):  # the best note is a weak match
         search_code_instead(root, query)
     return 0
@@ -784,7 +837,8 @@ AGENT_BLOCK = """\
 
 `notes/` holds what the code cannot tell you: reasons, traps, decisions.
 
-- Before work in an area you do not know: `{command} search "a few words"`.
+- Before work in an area you do not know: `{command} search "login / sign in / auth"`.
+  It matches words, not meaning, so give two or three wordings split by " / ".
 - To find a function or its uses: `{command} where NAME`. It reads the live code.
 - A result marked STALE may be wrong. Read the code first.
 - After changing code: `{command} for FILE`. Fix those notes, then `{command} verify NOTE`.
@@ -854,7 +908,7 @@ def build_parser():
     p.set_defaults(run=cmd_new)
 
     p = commands.add_parser("search", help="search the notes")
-    p.add_argument("query", nargs="+")
+    p.add_argument("query", nargs="+", help="words, or several wordings: login / sign in / auth")
     p.add_argument("-n", "--limit", type=positive, default=3, help="how many notes (default 3)")
     p.add_argument("--budget", type=positive, default=800, help="roughly how many tokens to print (default 800)")
     p.add_argument("--json", action="store_true", help="full sections as JSON")

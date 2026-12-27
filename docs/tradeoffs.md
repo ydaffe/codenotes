@@ -22,7 +22,8 @@ That makes it small. It also gives things up.
 - **Too many warnings.** A note tied to a whole busy file is stale most of the time, and
   people learn to ignore it. Tie notes to `path#function`.
 - **Different words.** Search matches words, endings and small typos, not meaning. "Sign in"
-  won't find a note that only says "login". Put the words people would use in `tags`.
+  won't find a note that only says "login", unless the search gives both wordings or
+  `notes/_words.md` says they are the same. Coding agents are told to give several.
 - **Guesses.** `where` recognises definitions with patterns, not a parser. It can miss unusual
   styles, and it can't see dynamic calls.
 

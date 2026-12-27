@@ -209,6 +209,39 @@ class Searching(Case):
         self.note("a", "authentication tokens")
         self.assertEqual(self.slugs("authentcation"), ["a"])
 
+    def test_several_wordings(self):
+        self.note("auth", "The login page keeps a session.")
+        self.note("other", "A sign on the wall, and logic.")
+        self.assertEqual(self.slugs("credentials / login"), ["auth"])
+        self.assertEqual(self.slugs("password login session"), self.slugs("password login session / nothing"))
+        out = self.run_cli("search", "credentials / login")[1]
+        self.assertIn("(found as: login)", out)
+        self.assertNotIn("does not mention", out)
+        self.assertEqual(self.slugs(" / "), [])
+
+    def test_a_wording_that_finds_nothing_is_not_a_typo(self):
+        self.note("a", "business logic")
+        self.assertEqual(self.slugs("login / sso"), [])
+
+    def test_project_words(self):
+        self.note("auth", "The login page keeps a session.")
+        self.note("_words", "# Same words\n\n- login = sign in, SSO\nnot a group\n= \n")
+        self.assertEqual(codenotes.load_same_words(self.root), [["login", "sign in", "SSO"]])
+        out = self.run_cli("search", "sign", "in", "session")[1]
+        self.assertIn("notes/auth.md", out)
+        self.assertIn("(found as: login session)", out)
+        self.assertNotIn("_words", self.run_cli("list")[1])
+
+    def test_add_wordings(self):
+        groups = [["login", "sign in"], ["db", "database"]]
+        self.assertEqual(codenotes.add_wordings("Logins fail", groups), "Logins fail / sign in fail")
+        self.assertEqual(codenotes.add_wordings("sign the in tray", groups), "sign the in tray")
+        self.assertEqual(codenotes.add_wordings("db / x", groups), "db / x / database")
+
+    def test_a_path_is_one_wording(self):
+        self.note("a", "see src/auth.py")
+        self.assertEqual([hit.wording for hit in codenotes.rank(codenotes.load_notes(self.root), "src/auth.py")], ["src/auth.py"])
+
     def test_budget(self):
         for i in range(3):
             self.note(f"n{i}", "\n".join(["apple pie recipe"] * 200))
