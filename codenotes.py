@@ -100,13 +100,23 @@ def as_list(value):
     return [item.strip().strip("\"'") for item in value.split(",") if item.strip()]
 
 
+def split_lines(text):
+    """Lines as git and editors count them.
+
+    str.splitlines also cuts at form feeds and a few Unicode characters, which would give
+    wrong line numbers and turn those characters into newlines when a note is written back.
+    """
+    lines = text.replace("\r\n", "\n").split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
 def parse(text):
     """Split a note into (meta, body lines, line number of the first body line).
 
     Only the small part of YAML that notes need: `key: value`, comma lists,
     [a, b] lists and "- item" lists. meta is None when the block never closes.
     """
-    lines = text.splitlines()
+    lines = split_lines(text)
     if not lines or lines[0].strip() != "---":
         return {}, lines, 1
     meta, key = {}, None
@@ -251,7 +261,7 @@ def span(lines, name):
 
 def block(text, name):
     """The source of one definition, or None when it is not there."""
-    lines = text.splitlines()
+    lines = split_lines(text)
     found = span(lines, name)
     return "\n".join(lines[slice(*found)]).rstrip() if found else None
 
@@ -286,8 +296,11 @@ def digest(pattern, files):
 
 def set_meta(path, values):
     """Change some frontmatter keys in place and leave every other line alone."""
-    text = path.read_bytes().decode("utf-8-sig")
-    lines = text.splitlines()
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise Problem(f"{path.name} is not saved as UTF-8. Save it as UTF-8 and try again") from None
+    lines = split_lines(text)
     if not lines or lines[0].strip() != "---":
         lines = ["---", "---", ""] + lines
     end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
@@ -541,7 +554,7 @@ def trim(text, tokens):
     """Cut a text at a line end to about this many tokens (4 characters each)."""
     if len(text) <= tokens * 4:
         return text, 0
-    lines, used = text.splitlines(), 0
+    lines, used = split_lines(text), 0
     for i, line in enumerate(lines):
         used += len(line) + 1
         if used > tokens * 4:
@@ -622,7 +635,7 @@ def scan(root, name):
         data = path.read_bytes()
         if b"\0" in data[:8000] or name.encode() not in data:
             continue
-        for number, text in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+        for number, text in enumerate(split_lines(data.decode("utf-8", "replace")), 1):
             if whole.search(text):
                 lines.append(Line(relative, number, text.rstrip()))
     return lines
@@ -878,7 +891,7 @@ def cmd_changes(args):
             continue
         new = (root / path).read_text(encoding="utf-8", errors="replace")
         new = block(new, name) if name else new
-        lines = difflib.unified_diff(old.splitlines(), new.splitlines(), "checked", "now", lineterm="", n=2)
+        lines = difflib.unified_diff(split_lines(old), split_lines(new), "checked", "now", lineterm="", n=2)
         text, cut = trim("\n".join(lines), max(left, 40))
         print(f"## {pattern}\n{text}" + (f"\n({cut} more lines)" if cut else "") + "\n")
         left -= len(text) // 4
@@ -913,7 +926,7 @@ def code_comments(root):
             if not start or PROSE.search(line.path):
                 continue
             if line.path not in texts:
-                texts[line.path] = (root / line.path).read_text(encoding="utf-8", errors="replace").splitlines()
+                texts[line.path] = split_lines((root / line.path).read_text(encoding="utf-8", errors="replace"))
             said = [line.text[start.start():]]
             for after in texts[line.path][line.number:line.number + 15]:  # the rest of the same comment
                 bare = after.strip()
@@ -937,12 +950,12 @@ def cmd_why(args):
             print(f"{NOTES}/{note.slug}.md  {note.title}" + ("  STALE" if drift(root, note) else ""))
     # git counts lines in the last commit, so measure there and not in the edited file.
     committed = git(root, "show", f"HEAD:./{path}")
-    found = span(committed.splitlines(), name) if committed else None
+    found = span(split_lines(committed), name) if committed else None
     if not found:
         print(f"{path}#{name} has no commits yet")
         return 1
     log = git(root, "log", "-s", f"-{args.limit}", "--format=%h %as %s%n%b%x00", f"-L{found[0] + 1},{found[1]}:{path}")
-    now = (root / path).read_text(encoding="utf-8", errors="replace").splitlines()
+    now = split_lines((root / path).read_text(encoding="utf-8", errors="replace"))
     here = span(now, name)
     while here and here[0] and re.match(r"\s*(#|//|/?\*|--|@)", now[here[0] - 1]):  # comments just above it
         here = here[0] - 1, here[1]

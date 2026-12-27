@@ -369,6 +369,15 @@ class StayingCurrent(Case):
         self.assertEqual(files, ["src/a.py", "src/a.py", "src/deep", "src/a.py", "src/a.py", "src/a.py", "src/deep/*.py"])
         self.assertEqual(self.run_cli("new", "Outside", "--files", "../../x")[0], 2)
 
+    def test_verify_never_changes_the_text(self):
+        path = self.note("a", "one\x0ctwo\u2028three\x85four", title="A")
+        self.run_cli("verify", "a")
+        self.assertTrue(path.read_bytes().decode().endswith("---\none\x0ctwo\u2028three\x85four\n"))
+
+    def test_verify_refuses_other_encodings(self):
+        (self.root / "notes/a.md").write_bytes(b"---\ntitle: caf\xe9\n---\n")
+        self.assertIn("not saved as UTF-8", self.run_cli("verify", "a")[1])
+
     def commit(self, message):
         self.git("add", "-A")
         self.git("commit", "-qm", message)
@@ -529,6 +538,12 @@ class Code(Case):
         self.assertIn("defined 2 times", out)
         for name in ("nope", "gone.py#x", "../x#y"):
             self.assertEqual(self.run_cli("why", name)[0], 2)
+
+    def test_line_numbers_match_git(self):
+        self.file("feed.py", "x = 1\n\x0c\ndef feed():\n    pass\n")
+        self.assertEqual(self.paths("feed"), ["feed.py:3"])
+        self.git("init", "-q")
+        self.assertEqual(self.paths("feed"), ["feed.py:3"])
 
     def test_suggest(self):
         self.git("init", "-q")
