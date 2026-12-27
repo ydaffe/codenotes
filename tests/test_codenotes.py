@@ -449,6 +449,68 @@ class Code(Case):
             self.assertIn("in the code: lib.py:1  def load_config():", out)
             (self.root / "notes/n.md").unlink(missing_ok=True)
 
+    def test_why(self):
+        self.git("init", "-q")
+        source = "def other():\n    return 0\n\ndef retry():\n    return {}\n"
+        for value, message in ((1, "Add retry"), (2, "Retry twice\n\nThe provider drops the first call.\n\nSigned-off-by: Someone <s@example.com>")):
+            self.file("app/pay.py", source.format(value))
+            self.git("add", "app")
+            self.git("commit", "-qm", message)
+        self.file("app/pay.py", "# not committed\n" * 9 + source.format(2).replace("return 0", "return 9"))
+        self.git("commit", "-qam", "Change other")
+        self.file("app/pay.py", "# moved\n" * 5 + source.format(2))
+        self.run_cli("new", "Retries", "--files", "app/pay.py#retry")
+        code, out = self.run_cli("why", "retry")
+        self.assertEqual(code, 0)
+        self.assertIn("notes/retries.md  Retries\n", out)
+        self.assertIn("The provider drops the first call.", out)
+        self.assertIn("Add retry", out)
+        self.assertNotIn("Someone", out)
+        self.assertNotIn("Change other", out)
+        self.assertEqual(self.run_cli("why", "app/pay.py#retry"), (code, out))
+
+    def test_comments_that_explain(self):
+        self.git("init", "-q")
+        self.file("pay.py", "# WHY: the provider drops\n# the first call\n@retry\ndef pay():\n    x = 1  # HACK(sam): off by one\n    return x\n\n# NOTE: elsewhere\n")
+        self.file("pay.js", "/* NOTE: refunds are\n * asynchronous\n */\nlet note = 'NOTE: not a comment'\n")
+        self.file("guide.md", "# NOTE: documents are skipped\n")
+        found = {note.slug: note.lines[0] for note in codenotes.code_comments(self.root)}
+        self.assertEqual(found, {
+            "pay.py:1": "WHY: the provider drops the first call",
+            "pay.py:5": "HACK(sam): off by one",
+            "pay.py:8": "NOTE: elsewhere",
+            "pay.js:1": "NOTE: refunds are asynchronous",
+        })
+        self.assertIn("in a comment: pay.js:1  NOTE: refunds", self.run_cli("search", "asynchronous", "refunds")[1])
+        self.git("add", ".")
+        self.git("commit", "-qm", "Add pay")
+        out = self.run_cli("why", "pay")[1]
+        self.assertIn("pay.py:1  WHY: the provider", out)
+        self.assertIn("pay.py:5  HACK", out)
+        self.assertNotIn("elsewhere", out)
+
+    def test_why_in_a_project_inside_a_bigger_repository(self):
+        inner = self.root / "app"
+        self.git("init", "-q")
+        self.file("app/pay.py", "def retry():\n    return 1\n")
+        self.git("add", "app")
+        self.git("commit", "-qm", "Add retry")
+        os.chdir(inner)
+        self.run_cli("init")
+        self.assertIn("Add retry", self.run_cli("why", "retry")[1])
+
+    def test_why_asks_when_a_name_is_unclear(self):
+        self.file("a.py", "class A:\n    def go(self):\n        pass\n")
+        self.file("b.py", "class B:\n    def go(self):\n        pass\n")
+        self.file("tests/test_a.py", "def go():\n    pass\ndef load():\n    pass\n")
+        self.assertEqual(codenotes.find_definition(self.root, "A.go"), ("a.py", "A.go"))
+        self.assertEqual(codenotes.find_definition(self.root, "load"), ("lib.py", "load"))
+        code, out = self.run_cli("why", "go")
+        self.assertEqual(code, 2)
+        self.assertIn("defined 2 times", out)
+        for name in ("nope", "gone.py#x", "../x#y"):
+            self.assertEqual(self.run_cli("why", name)[0], 2)
+
     def test_suggest(self):
         self.git("init", "-q")
         for i in range(3):
