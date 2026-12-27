@@ -166,6 +166,25 @@ def links(note):
     return list(dict.fromkeys(found))
 
 
+# ------------------------------------------------- tying notes to source files
+
+
+def covered(root, pattern):
+    """The files a `files:` entry stands for: a path, a folder or a glob like src/**/*.py."""
+    root = root.resolve()
+    pattern = pattern.replace("\\", "/").rstrip("/")
+    if not pattern or pattern.startswith("/") or ":" in pattern or ".." in pattern.split("/"):
+        return []  # a note may only point inside its own project
+    exact = root / pattern  # tried first: src/[id].tsx is a real file name, not a glob
+    if exact.is_file():
+        found = [exact]
+    elif exact.is_dir():
+        found = [p for p in exact.rglob("*") if p.is_file()]
+    else:
+        found = [p for p in root.glob(pattern) if p.is_file()]
+    return sorted(p for p in found if root in p.resolve().parents and "__pycache__" not in p.parts)
+
+
 # -------------------------------------------------------------------- searching
 
 

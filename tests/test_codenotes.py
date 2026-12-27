@@ -218,5 +218,28 @@ class Searching(Case):
         self.assertEqual(json.loads(self.run_cli("search", "zebra", "--json")[1]), [])
 
 
+class StayingCurrent(Case):
+    def setUp(self):
+        super().setUp()
+        self.run_cli("init")
+        self.file("src/a.py", "one")
+        self.file("src/deep/b.py", "two")
+
+    def test_covered(self):
+        def names(pattern):
+            return [p.relative_to(self.root).as_posix() for p in codenotes.covered(self.root, pattern)]
+
+        self.file("src/[id].tsx", "")
+        self.file("src/i.tsx", "")
+        self.assertEqual(names("src/a.py"), ["src/a.py"])
+        self.assertEqual(names("src/**/*.py"), ["src/a.py", "src/deep/b.py"])
+        self.assertEqual(names("src/deep/"), ["src/deep/b.py"])
+        self.assertEqual(names("src/[id].tsx"), ["src/[id].tsx"])
+
+    def test_covered_stays_in_the_project(self):
+        for pattern in ("/etc/passwd", "../x", "src/../../x", "C:/x", ""):
+            self.assertEqual(codenotes.covered(self.root, pattern), [], pattern)
+
+
 if __name__ == "__main__":
     unittest.main()
