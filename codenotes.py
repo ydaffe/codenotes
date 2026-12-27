@@ -691,7 +691,10 @@ def cmd_search(args):
 
 
 def search_code_instead(root, query):
-    """When the notes have little to say, point at definitions named in the question."""
+    """When the notes have little to say, point at comments that explain, and definitions."""
+    for hit in rank(code_comments(root), query)[:3]:
+        if len(hit.missing) * 2 < len(query_terms(query)):
+            print(f"in a comment: {hit.note.slug}  {hit.note.lines[0]}")
     words = [w for w in re.findall(r"\w+", query) if len(w) > 2 and w.lower() not in STOPWORDS]
     for word in list(dict.fromkeys(words))[:6]:
         for line in [found for found in find_in_code(root, word) if found.defines][:3]:
@@ -754,6 +757,28 @@ def cmd_for(args):
     return 0 if count else 1
 
 
+def code_comments(root):
+    """WHY:, HACK: and NOTE: comments in the code, in the shape of notes so `rank` can search them."""
+    found = []
+    texts = {}
+    for mark in ("WHY", "HACK", "NOTE"):
+        for line in find_in_code(root, mark):
+            start = re.search(rf"(#|//|\*|--|;|<!--)\s*{mark}(?:\([^)]*\))?:", line.text)
+            if not start or PROSE.search(line.path):
+                continue
+            if line.path not in texts:
+                texts[line.path] = (root / line.path).read_text(encoding="utf-8", errors="replace").splitlines()
+            said = [line.text[start.start():]]
+            for after in texts[line.path][line.number:line.number + 15]:  # the rest of the same comment
+                bare = after.strip()
+                if not bare.startswith(start[1]) or bare.startswith("*/") or re.search(r"\b(WHY|HACK|NOTE)\b.*:", bare):
+                    break
+                said.append(bare)
+            text = " ".join(part.strip("#/*-;<!> \t") for part in said)
+            found.append(Note(f"{line.path}:{line.number}", root / line.path, "", [text], line.number))
+    return found
+
+
 TRAILER = re.compile(r"^(?:[A-Z][\w-]+-by: .*|\(cherry picked from .*|.*Generated with \[.*)\n?", re.M | re.I)
 
 
@@ -771,6 +796,13 @@ def cmd_why(args):
         print(f"{path}#{name} has no commits yet")
         return 1
     log = git(root, "log", "-s", f"-{args.limit}", "--format=%h %as %s%n%b%x00", f"-L{found[0] + 1},{found[1]}:{path}")
+    now = (root / path).read_text(encoding="utf-8", errors="replace").splitlines()
+    here = span(now, name)
+    while here and here[0] and re.match(r"\s*(#|//|/?\*|--|@)", now[here[0] - 1]):  # comments just above it
+        here = here[0] - 1, here[1]
+    for comment in code_comments(root):
+        if here and comment.path == root / path and here[0] < comment.first_line <= here[1]:
+            print(f"{comment.slug}  {comment.lines[0]}")
     print(f"commits that changed {path}#{name}:")
     left = args.budget
     for message in filter(None, (TRAILER.sub("", part).strip() for part in (log or "").split("\0"))):

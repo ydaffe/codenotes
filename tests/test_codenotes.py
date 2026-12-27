@@ -380,6 +380,26 @@ class Code(Case):
         self.assertNotIn("Change other", out)
         self.assertEqual(self.run_cli("why", "app/pay.py#retry"), (code, out))
 
+    def test_comments_that_explain(self):
+        self.git("init", "-q")
+        self.file("pay.py", "# WHY: the provider drops\n# the first call\n@retry\ndef pay():\n    x = 1  # HACK(sam): off by one\n    return x\n\n# NOTE: elsewhere\n")
+        self.file("pay.js", "/* NOTE: refunds are\n * asynchronous\n */\nlet note = 'NOTE: not a comment'\n")
+        self.file("guide.md", "# NOTE: documents are skipped\n")
+        found = {note.slug: note.lines[0] for note in codenotes.code_comments(self.root)}
+        self.assertEqual(found, {
+            "pay.py:1": "WHY: the provider drops the first call",
+            "pay.py:5": "HACK(sam): off by one",
+            "pay.py:8": "NOTE: elsewhere",
+            "pay.js:1": "NOTE: refunds are asynchronous",
+        })
+        self.assertIn("in a comment: pay.js:1  NOTE: refunds", self.run_cli("search", "asynchronous", "refunds")[1])
+        self.git("add", ".")
+        self.git("commit", "-qm", "Add pay")
+        out = self.run_cli("why", "pay")[1]
+        self.assertIn("pay.py:1  WHY: the provider", out)
+        self.assertIn("pay.py:5  HACK", out)
+        self.assertNotIn("elsewhere", out)
+
     def test_why_in_a_project_inside_a_bigger_repository(self):
         inner = self.root / "app"
         self.git("init", "-q")
