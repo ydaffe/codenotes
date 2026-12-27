@@ -290,6 +290,12 @@ class StayingCurrent(Case):
             self.assertIn("STALE: src/a.py changed", self.run_cli(*command)[1])
         self.assertEqual(len(json.loads(self.run_cli("search", "apples", "--json")[1])[0]["stale"]), 1)
 
+    def test_for(self):
+        self.run_cli("new", "Deep things", "--files", "src/deep")
+        os.chdir(self.root / "src")
+        self.assertIn("notes/deep-things.md", self.run_cli("for", "deep/b.py")[1])
+        self.assertEqual(self.run_cli("for", "a.py")[0], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

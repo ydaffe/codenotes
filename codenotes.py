@@ -550,6 +550,23 @@ def cmd_check(args):
     return 1 if count else 0
 
 
+def cmd_for(args):
+    """Which notes to read before, and re-check after, touching a file."""
+    root = find_root()
+    notes = load_notes(root)
+    count = 0
+    targets = [Path(os.path.abspath(name)).resolve() for name in args.file]
+    for note in notes:
+        files = {p.resolve() for pattern in note.files for p in covered(root, pattern)}
+        if any(target in files for target in targets):
+            stale = "  STALE" if drift(root, note) else ""
+            print(f"{NOTES}/{note.slug}.md  {note.title}{stale}")
+            count += 1
+    if not count:
+        print("no note covers that")
+    return 0 if count else 1
+
+
 # ----------------------------------------------------------------- command line
 
 
@@ -587,6 +604,10 @@ def build_parser():
     p.add_argument("--budget", type=positive, default=800, help="roughly how many tokens to print (default 800)")
     p.add_argument("--json", action="store_true", help="full sections as JSON")
     p.set_defaults(run=cmd_search)
+
+    p = commands.add_parser("for", help="notes that cover a file")
+    p.add_argument("file", nargs="+")
+    p.set_defaults(run=cmd_for)
 
     p = commands.add_parser("show", help="print one note")
     p.add_argument("note")
