@@ -59,6 +59,20 @@ def write(path, text):
         handle.write(text)
 
 
+SKIP_DIRS = {
+    ".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__",
+    "dist", "build", "target", ".next", ".tox", ".mypy_cache", "graphify-out",
+}
+
+
+def walk(folder):
+    """Every file under a folder, leaving out dependency and build folders."""
+    for base, dirs, names in os.walk(folder):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        for name in sorted(names):
+            yield Path(base) / name
+
+
 # --------------------------------------------------------------- reading notes
 
 
@@ -410,6 +424,38 @@ def trim(text, tokens):
     return text, 0
 
 
+# ------------------------------------------------- looking at the code directly
+
+
+@dataclass
+class Line:
+    path: str
+    number: int
+    text: str
+
+
+def find_in_code(root, name):
+    """Every line that uses a name as a whole word. Reads the files, so it is never stale."""
+    whole = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)")
+    lines = []
+    for path in walk(root):
+        relative = path.relative_to(root).as_posix()
+        if relative.startswith(NOTES + "/") or path.stat().st_size > 1_000_000:
+            continue
+        data = path.read_bytes()
+        if b"\0" in data[:8000] or name.encode() not in data:
+            continue
+        for number, text in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+            if whole.search(text):
+                lines.append(Line(relative, number, text.rstrip()))
+    return lines
+
+
+def show_line(line):
+    text = line.text.strip()
+    return f"{line.path}:{line.number}  {text[:140]}{'...' if len(text) > 140 else ''}"
+
+
 # --------------------------------------------------------------------- commands
 
 
@@ -567,6 +613,23 @@ def cmd_for(args):
     return 0 if count else 1
 
 
+def cmd_where(args):
+    root = find_root()
+    # Class.method and module::name are searched by their last part.
+    name = re.split(r"\.|::|#", args.name.rstrip("()"))[-1]
+    if not name:
+        raise Problem("give one name, such as parse_config or Session.close")
+    lines = find_in_code(root, name)
+    if not lines:
+        print(f"nothing in the code is called {name}")
+        return 1
+    for line in lines[: args.limit]:
+        print(show_line(line))
+    if len(lines) > args.limit:
+        print(f"({len(lines) - args.limit} more)")
+    return 0
+
+
 # ----------------------------------------------------------------- command line
 
 
@@ -604,6 +667,11 @@ def build_parser():
     p.add_argument("--budget", type=positive, default=800, help="roughly how many tokens to print (default 800)")
     p.add_argument("--json", action="store_true", help="full sections as JSON")
     p.set_defaults(run=cmd_search)
+
+    p = commands.add_parser("where", help="find a name in the code itself")
+    p.add_argument("name")
+    p.add_argument("-n", "--limit", type=positive, default=15, help="lines per group (default 15)")
+    p.set_defaults(run=cmd_where)
 
     p = commands.add_parser("for", help="notes that cover a file")
     p.add_argument("file", nargs="+")

@@ -297,5 +297,23 @@ class StayingCurrent(Case):
         self.assertEqual(self.run_cli("for", "a.py")[0], 1)
 
 
+class Code(Case):
+    def setUp(self):
+        super().setUp()
+        self.run_cli("init")
+        self.file("app/main.py", "from lib import load\nx = load()\nreload()\n")
+        self.file("lib.py", "def load():\n    pass\n")
+        self.file("node_modules/x.js", "load()\n")
+        self.file("notes/n.md", "load is great\n")
+
+    def paths(self, name):
+        return sorted(f"{line.path}:{line.number}" for line in codenotes.find_in_code(self.root, name))
+
+    def test_where(self):
+        self.assertEqual(self.paths("load"), ["app/main.py:1", "app/main.py:2", "lib.py:1"])
+        self.assertIn("lib.py:1  def load():", self.run_cli("where", "lib.load()")[1])
+        self.assertEqual(self.run_cli("where", "missing_name")[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
