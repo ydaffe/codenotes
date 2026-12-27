@@ -403,6 +403,15 @@ class StayingCurrent(Case):
         self.note("a", "text", title="A\n<<<<<<< HEAD\nseen: abc\n=======\nseen: def\n>>>>>>> other")
         self.assertIn("a: has git conflict markers", self.run_cli("check")[1])
 
+    def test_changes_says_where_things_moved(self):
+        self.file("src/a.py", "def go():\n    pass\n")
+        self.run_cli("new", "Go", "--files", "src/a.py#go")
+        self.run_cli("new", "File", "--files", "src/deep/b.py")
+        (self.root / "src/a.py").rename(self.root / "core.py")
+        (self.root / "src/deep/b.py").rename(self.root / "b.py")
+        self.assertIn("change `files:` to: core.py#go\n", self.run_cli("changes", "go")[1])
+        self.assertIn("change `files:` to: b.py\n", self.run_cli("changes", "file")[1])
+
     def commit(self, message):
         self.git("add", "-A")
         self.git("commit", "-qm", message)

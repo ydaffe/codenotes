@@ -937,6 +937,16 @@ def cmd_check(args):
     return 1 if count else 0
 
 
+def where_now(root, pattern):
+    """Places a missing file or definition may have moved to."""
+    path, _, name = pattern.partition("#")
+    if name:
+        found = [line for line in find_in_code(root, name.split(".")[-1]) if line.defines]
+        return [f"{line.path}#{name}" for line in found][:3]
+    names = [p.relative_to(root).as_posix() for p in project_files(root) if p.name == path.rsplit("/", 1)[-1] and p.is_file()]
+    return names[:3]
+
+
 def cmd_changes(args):
     """What changed in the code since a note was checked, to judge whether it still holds."""
     root = find_root()
@@ -953,6 +963,9 @@ def cmd_changes(args):
         old = checked_version(root, note, pattern) if (root / path).is_file() else None
         if old is None or now is None:
             print(f"## {pattern}: {'no longer exists' if now is None else 'changed'}")
+            moved = where_now(root, pattern) if now is None else []
+            if moved:
+                print(f"It may have moved. If so, change `files:` to: {' or '.join(moved)}")
             # Midnight is spelled out because git reads a bare date as that day at the current time.
             since = [f"--since={note.checked}T00:00:00"] if note.checked else []
             where = f":(literal){path}" if (root / path).exists() else f":(glob){path}"
