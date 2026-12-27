@@ -635,6 +635,8 @@ def cmd_search(args):
     root = find_root()
     query = " ".join(args.query)
     hits = rank(load_notes(root), query)[: args.limit]
+    # A stale note is still shown, but a current one that matches nearly as well goes first.
+    hits.sort(key=lambda hit: hit.score * (0.7 if drift(root, hit.note) else 1), reverse=True)
     if args.json:
         print(json.dumps([
             {

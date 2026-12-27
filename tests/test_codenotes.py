@@ -295,6 +295,18 @@ class StayingCurrent(Case):
             self.assertIn("STALE: src/a.py changed", self.run_cli(*command)[1])
         self.assertEqual(len(json.loads(self.run_cli("search", "apples", "--json")[1])[0]["stale"]), 1)
 
+    def test_stale_notes_go_after_equal_ones(self):
+        self.run_cli("new", "Apples one", "--files", "src/a.py", "--body", "fruit")
+        self.file("src/b.py", "")
+        self.run_cli("new", "Apples two", "--files", "src/b.py", "--body", "fruit")
+
+        def order():
+            return [hit["note"] for hit in json.loads(self.run_cli("search", "apples", "--json")[1])]
+
+        self.assertEqual(order(), ["apples-one", "apples-two"])
+        self.file("src/a.py", "changed")
+        self.assertEqual(order(), ["apples-two", "apples-one"])
+
     def commit(self, message):
         self.git("add", "-A")
         self.git("commit", "-qm", message)
