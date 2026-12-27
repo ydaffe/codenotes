@@ -165,6 +165,12 @@ class Searching(Case):
         self.assertNotIn("apples", out)
         self.assertEqual(self.run_cli("search", "zebra")[0], 1)
 
+    def test_title_and_tags_count_extra(self):
+        self.note("body", "auth is mentioned here once", title="Other")
+        self.note("title", "something else entirely here", title="Auth")
+        self.note("tag", "something else entirely here", title="Else", tags="auth")
+        self.assertEqual(self.slugs("auth")[-1], "body")
+
 
 if __name__ == "__main__":
     unittest.main()

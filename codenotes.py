@@ -210,8 +210,16 @@ def rank(notes, query):
     wanted = list(dict.fromkeys(terms(query)))
     parts = []
     for note in notes:
+        # Words in the title and tags say what a note is about, so they count extra.
+        about = Counter()
+        for text, weight in ((note.title, 3), (" ".join(note.tags), 3), (" ".join(note.files), 1)):
+            for term in terms(text):
+                about[term] += weight
         for section in sections(note):
             counts = Counter(terms(section.text))
+            for term in terms(section.heading):
+                counts[term] += 2
+            counts.update(about)
             parts.append((note, section, counts))
     if not parts:
         return []
