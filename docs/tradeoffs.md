@@ -15,7 +15,8 @@ That makes it small. It also gives things up.
 ## Where notes fail
 
 - **Nobody writes them.** This is the most likely way for it to fail. `suggest` shows where
-  to start, and `agent` asks coding agents to save what they learned.
+  to start, and `why` finds reasons already written in commit messages and comments. That only
+  helps if they give reasons: "fix bug" says nothing. `agent` asks coding agents to save what they learned.
 - **They go out of date.** A wrong note is worse than none. codenotes marks a note
   STALE when its code changes, but it can't tell whether the change matters, and a note
   without `files:` is never checked.
@@ -32,11 +33,11 @@ Taken on 26 December 2026 on a 2-core Linux machine. Graphify was version 0.9.13
 
 | | Graphify | codenotes |
 |---|---|---|
-| Installed | 162 MB, or 1,077 MB with every extra | 34 KB |
+| Installed | 162 MB, or 1,077 MB with every extra | under 50 KB |
 | Data for FastAPI (3,306 files) | 83 MB, built in 41 s | your notes |
 | Data for Django (7,109 files) | 178 MB, built in 114 s | your notes |
 | 1,000 generated notes | not measured | 1.8 MB, 0.8 s a search |
-| Instructions in every session | 1,704 characters | about 700 characters |
+| Instructions in every session | 1,704 characters | about 950 characters |
 
 Graphify can grow well past those sizes. Once its groups have been named, it saves
 a dated copy of the graph on each day it rebuilds, and we found no code that removes old copies.

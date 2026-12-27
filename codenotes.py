@@ -884,6 +884,7 @@ AGENT_BLOCK = """\
 - When you learn something that took real effort to find out, save it:
   `{command} new "Title" --tags a,b --files src/x.py#function --body "..."`.
   Never save what a quick look at the code would show.
+- Before undoing something odd: `{command} why NAME` shows the commit messages behind it.
 {end}
 """
 

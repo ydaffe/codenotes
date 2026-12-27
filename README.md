@@ -7,7 +7,7 @@ was tried before, and what will break. codenotes keeps that in a `notes/` folder
 finds the right paragraph when it's needed, and warns when the code has changed
 since the note was written.
 
-It is one 34 KB Python file. It has no dependencies, index, database or background process.
+It is one Python file of under 50 KB. It has no dependencies, index, database or background process.
 
 ## Start
 
@@ -15,7 +15,7 @@ Copy `codenotes.py` into your project, then:
 
 ```bash
 python3 codenotes.py init       # makes notes/
-python3 codenotes.py agent      # adds about 175 tokens of instructions to AGENTS.md or CLAUDE.md
+python3 codenotes.py agent      # adds about 230 tokens of instructions to AGENTS.md or CLAUDE.md
 python3 codenotes.py suggest    # busy files with no note yet: good places to start
 ```
 
@@ -55,6 +55,7 @@ Link notes to each other with `[[another-note]]`.
 |---|---|
 | `search WORDS` | The best paragraphs from your notes, within a token budget. If the notes say little, it also shows matching definitions in the code. |
 | `where NAME` | Where a function or class is defined and used, read from the code itself |
+| `why NAME` | The commit messages behind a function, plus its notes and `WHY:`, `HACK:` or `NOTE:` comments. Needs git |
 | `for FILE` | Notes that cover a file |
 | `check` | Notes whose code changed, plus broken links. Exits 1 if there are any, so it works in CI |
 | `verify NOTE` | Says you re-read a note and it is still right |

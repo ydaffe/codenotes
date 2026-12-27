@@ -10,4 +10,5 @@
 - When you learn something that took real effort to find out, save it:
   `python3 codenotes.py new "Title" --tags a,b --files src/x.py#function --body "..."`.
   Never save what a quick look at the code would show.
+- Before undoing something odd: `python3 codenotes.py why NAME` shows the commit messages behind it.
 <!-- codenotes:end -->
