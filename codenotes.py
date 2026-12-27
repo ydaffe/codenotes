@@ -857,7 +857,7 @@ AGENT_BLOCK = """\
 
 - Before work in an area you do not know: `{command} search "a few words"`.
 - To find a function or its uses: `{command} where NAME`. It reads the live code.
-- A result marked STALE may be wrong. Read the code first.
+- A result marked STALE may be wrong. See what changed first: `{command} changes NOTE`.
 - After changing code: `{command} for FILE`. Fix those notes, then `{command} verify NOTE`.
 - When you learn something that took real effort to find out, save it:
   `{command} new "Title" --tags a,b --files src/x.py#function --body "..."`.
