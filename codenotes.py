@@ -225,26 +225,35 @@ def covered(root, pattern):
     return sorted(p for p in found if root in p.resolve().parents and "__pycache__" not in p.parts)
 
 
-def block(text, name):
-    """The source of one definition, such as login or Session.close. None when it is not there.
+def span(lines, name):
+    """Where one definition, such as login or Session.close, starts and ends. None when it is not there.
 
     It runs from the definition to the next line that is indented no deeper, which holds
     for Python and for normally formatted code with braces.
     """
+    start, end = 0, len(lines)
     for part in name.split("."):
-        lines = text.splitlines()
-        start = next((i for i, line in enumerate(lines) if is_definition(part, line)), None)
+        start = next((i for i in range(start, end) if is_definition(part, lines[i])), None)
         if start is None:
             return None
         depth = len(lines[start]) - len(lines[start].lstrip())
-        end = start + 1
-        while end < len(lines):
-            bare = lines[end].lstrip()
-            if bare and len(lines[end]) - len(bare) <= depth and bare[0] not in ")]}{":
+        stop = start + 1
+        while stop < end:
+            bare = lines[stop].lstrip()
+            if bare and len(lines[stop]) - len(bare) <= depth and bare[0] not in ")]}{":
                 break
-            end += 1
-        text = "\n".join(lines[start:end]).rstrip()
-    return text
+            stop += 1
+        end = stop
+    while not lines[end - 1].strip():
+        end -= 1
+    return start, end
+
+
+def block(text, name):
+    """The source of one definition, or None when it is not there."""
+    lines = text.splitlines()
+    found = span(lines, name)
+    return "\n".join(lines[slice(*found)]).rstrip() if found else None
 
 
 def fingerprint(root, pattern):
@@ -619,6 +628,29 @@ def scan(root, name):
     return lines
 
 
+def find_definition(root, name):
+    """Turn load, Session.close or src/db.py#load into (path, name), or explain what is unclear."""
+    path, given, inner = name.partition("#")
+    if given:
+        if not (root / path).is_file() or not covered(root, path):
+            raise Problem(f"no file called '{path}' (paths start at {root})")
+        return path, inner
+    *owner, last = re.split(r"\.|::", name.rstrip("()"))
+    found = [line for line in find_in_code(root, last) if line.defines]
+    if owner:
+        homes = {line.path for line in find_in_code(root, owner[-1]) if line.defines}
+        found = [line for line in found if line.path in homes]
+    outside_tests = [line for line in found if reading_order(line)[1] == 0]
+    found = outside_tests or found
+    if not found:
+        raise Problem(f"nothing in the code defines {name}")
+    paths = list(dict.fromkeys(line.path for line in found))
+    if len(paths) > 1 or (len(found) > 1 and not owner):
+        places = "".join(f"\n  {show_line(line)}" for line in found[:10])
+        raise Problem(f"{name} is defined {len(found)} times. Say which, as path#name or path#Class.name:{places}")
+    return paths[0], ".".join([owner[-1], last]) if owner else last
+
+
 def show_line(line):
     text = line.text.strip()
     return f"{line.path}:{line.number}  {text[:140]}{'...' if len(text) > 140 else ''}"
@@ -734,7 +766,10 @@ def cmd_search(args):
 
 
 def search_code_instead(root, query):
-    """When the notes have little to say, point at definitions named in the question."""
+    """When the notes have little to say, point at comments that explain, and definitions."""
+    for hit in rank(code_comments(root), query)[:3]:
+        if len(hit.missing) * 2 < len(query_terms(query)):
+            print(f"in a comment: {hit.note.slug}  {hit.note.lines[0]}")
     words = [w for w in re.findall(r"\w+", query) if len(w) > 2 and w.lower() not in STOPWORDS]
     for word in list(dict.fromkeys(words))[:6]:
         for line in [found for found in find_in_code(root, word) if found.defines][:3]:
@@ -846,6 +881,64 @@ def cmd_for(args):
     return 0 if count else 1
 
 
+def code_comments(root):
+    """WHY:, HACK: and NOTE: comments in the code, in the shape of notes so `rank` can search them."""
+    found = []
+    texts = {}
+    for mark in ("WHY", "HACK", "NOTE"):
+        for line in find_in_code(root, mark):
+            start = re.search(rf"(#|//|\*|--|;|<!--)\s*{mark}(?:\([^)]*\))?:", line.text)
+            if not start or PROSE.search(line.path):
+                continue
+            if line.path not in texts:
+                texts[line.path] = (root / line.path).read_text(encoding="utf-8", errors="replace").splitlines()
+            said = [line.text[start.start():]]
+            for after in texts[line.path][line.number:line.number + 15]:  # the rest of the same comment
+                bare = after.strip()
+                if not bare.startswith(start[1]) or bare.startswith("*/") or re.search(r"\b(WHY|HACK|NOTE)\b.*:", bare):
+                    break
+                said.append(bare)
+            text = " ".join(part.strip("#/*-;<!> \t") for part in said)
+            found.append(Note(f"{line.path}:{line.number}", root / line.path, "", [text], line.number))
+    return found
+
+
+TRAILER = re.compile(r"^(?:[A-Z][\w-]+-by: .*|\(cherry picked from .*|.*Generated with \[.*)\n?", re.M | re.I)
+
+
+def cmd_why(args):
+    """The commit messages behind one definition: reasons somebody already wrote down."""
+    root = find_root()
+    path, name = find_definition(root, args.name)
+    for note in load_notes(root):
+        if path in note.files or f"{path}#{name}" in note.files:
+            print(f"{NOTES}/{note.slug}.md  {note.title}" + ("  STALE" if drift(root, note) else ""))
+    # git counts lines in the last commit, so measure there and not in the edited file.
+    committed = git(root, "show", f"HEAD:./{path}")
+    found = span(committed.splitlines(), name) if committed else None
+    if not found:
+        print(f"{path}#{name} has no commits yet")
+        return 1
+    log = git(root, "log", "-s", f"-{args.limit}", "--format=%h %as %s%n%b%x00", f"-L{found[0] + 1},{found[1]}:{path}")
+    now = (root / path).read_text(encoding="utf-8", errors="replace").splitlines()
+    here = span(now, name)
+    while here and here[0] and re.match(r"\s*(#|//|/?\*|--|@)", now[here[0] - 1]):  # comments just above it
+        here = here[0] - 1, here[1]
+    for comment in code_comments(root):
+        if here and comment.path == root / path and here[0] < comment.first_line <= here[1]:
+            print(f"{comment.slug}  {comment.lines[0]}")
+    print(f"commits that changed {path}#{name}:")
+    left = args.budget
+    for message in filter(None, (TRAILER.sub("", part).strip() for part in (log or "").split("\0"))):
+        text, cut = trim(re.sub(r"\n{2,}", "\n", message).replace("\n", "\n    "), max(left, 40))
+        print(f"  {text}" + (f"\n    ({cut} more lines)" if cut else ""))
+        left -= len(text) // 4
+        if left <= 0:
+            print("  (older ones left out to stay in budget)")
+            break
+    return 0
+
+
 def cmd_where(args):
     root = find_root()
     # Class.method and module::name are searched by their last part.
@@ -916,6 +1009,7 @@ AGENT_BLOCK = """\
 - When you learn something that took real effort to find out, save it:
   `{command} new "Title" --tags a,b --files src/x.py#function --body "..."`.
   Never save what a quick look at the code would show.
+- Before undoing something odd: `{command} why NAME` shows the commit messages behind it.
 {end}
 """
 
@@ -989,6 +1083,12 @@ def build_parser():
     p.add_argument("name")
     p.add_argument("-n", "--limit", type=positive, default=15, help="lines per group (default 15)")
     p.set_defaults(run=cmd_where)
+
+    p = commands.add_parser("why", help="commit messages behind a function or class")
+    p.add_argument("name", help="load, Session.close or src/db.py#load")
+    p.add_argument("-n", "--limit", type=positive, default=10, help="how many commits (default 10)")
+    p.add_argument("--budget", type=positive, default=800, help="roughly how many tokens to print (default 800)")
+    p.set_defaults(run=cmd_why)
 
     p = commands.add_parser("for", help="notes that cover a file")
     p.add_argument("file", nargs="+")
