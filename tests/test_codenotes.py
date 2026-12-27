@@ -275,6 +275,13 @@ class StayingCurrent(Case):
         (self.root / "src/a.py").unlink()
         self.assertIn("src/a.py no longer exists", self.run_cli("check")[1])
 
+    def test_check_notices_broken_notes(self):
+        self.note("a", "see [[gone]]")
+        self.file("notes/b.md", "---\ntitle: never closed\n")
+        out = self.run_cli("check")[1]
+        self.assertIn("a: links to [[gone]]", out)
+        self.assertIn("b: the --- block", out)
+
 
 if __name__ == "__main__":
     unittest.main()

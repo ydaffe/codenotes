@@ -108,10 +108,12 @@ class Note:
     files: list = field(default_factory=list)
     seen: list = field(default_factory=list)
     checked: str = ""
+    broken: bool = False
 
 
 def load_note(path, folder):
     meta, lines, first_line = parse(path.read_text(encoding="utf-8-sig", errors="replace"))
+    broken = meta is None
     meta = meta or {}
     slug = path.relative_to(folder).with_suffix("").as_posix()
     title = meta.get("title")
@@ -128,6 +130,7 @@ def load_note(path, folder):
         files=as_list(meta.get("files", "")),
         seen=as_list(meta.get("seen", "")),
         checked=str(meta.get("checked", "")),
+        broken=broken,
     )
 
 
@@ -528,9 +531,13 @@ def cmd_verify(args):
 def cmd_check(args):
     root = find_root()
     notes = load_notes(root)
+    slugs = {note.slug for note in notes}
     count = 0
     for note in notes:
         problems = drift(root, note)
+        if note.broken:
+            problems.append("the --- block at the top is never closed")
+        problems += [f"links to [[{slug}]], which does not exist" for slug in links(note) if slug not in slugs]
         for problem in problems:
             print(f"{note.slug}: {problem}")
         count += bool(problems)
