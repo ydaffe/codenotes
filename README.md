@@ -7,7 +7,7 @@ was tried before, and what will break. codenotes keeps that in a `notes/` folder
 finds the right paragraph when it's needed, and warns when the code has changed
 since the note was written.
 
-It is one Python file of under 50 KB. It has no dependencies, index, database or background process.
+It is one Python file of about 50 KB. It has no dependencies, index, database or background process.
 
 ## Start
 

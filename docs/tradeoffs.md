@@ -34,7 +34,7 @@ Taken on 26 December 2026 on a 2-core Linux machine. Graphify was version 0.9.13
 
 | | Graphify | codenotes |
 |---|---|---|
-| Installed | 162 MB, or 1,077 MB with every extra | under 50 KB |
+| Installed | 162 MB, or 1,077 MB with every extra | about 50 KB |
 | Data for FastAPI (3,306 files) | 83 MB, built in 41 s | your notes |
 | Data for Django (7,109 files) | 178 MB, built in 114 s | your notes |
 | 1,000 generated notes | not measured | 1.8 MB, 0.8 s a search |
@@ -45,7 +45,11 @@ a dated copy of the graph on each day it rebuilds, and we found no code that rem
 `GRAPHIFY_NO_BACKUP=1` turns that off.
 
 `where` was scored on 200 random names from Django's own source, against Python's parser.
-It found all 350 definitions and reported 1 extra line. Other languages have pattern
-tests, but have not been scored this way.
+It found all 350 definitions and reported 1 extra line. In JavaScript it recognised 99.9% of
+3,680 functions, methods and classes of three or more lines in three.js, Express, Lodash and Vue.
+Other languages have pattern tests, but have not been scored this way.
+
+Search was scored by hiding headings in the Django and FastAPI documentation and searching for
+them. The right section was among the first three for 72% of Django headings and 66% of FastAPI's.
 
 How much each tool improves an agent's answers was not measured.
