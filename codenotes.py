@@ -22,6 +22,7 @@ __version__ = "0.1.0"
 
 NOTES = "notes"
 TEMPLATE = "_template.md"  # marks the project root, and is what `new` copies
+SAME_WORDS = "_words.md"  # optional lines such as: login = sign in, SSO
 
 DEFAULT_TEMPLATE = """\
 ---
@@ -373,6 +374,37 @@ def query_terms(query):
     return list(dict.fromkeys(terms(" ".join(words) or query)))
 
 
+def load_same_words(root):
+    """Groups of words that mean the same in this project, from notes/_words.md."""
+    path = root / NOTES / SAME_WORDS
+    if not path.is_file():
+        return []
+    groups = []
+    for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        first, equals, rest = line.strip().lstrip("-*").partition("=")
+        group = [phrase.strip() for phrase in [first, *rest.split(",")] if phrase.strip()]
+        if equals and len(group) > 1:
+            groups.append(group)
+    return groups
+
+
+def add_wordings(query, groups):
+    """Repeat a query once for each phrase that means the same as one in it."""
+    wordings = [w.strip() for w in re.split(r"\s/\s", query) if w.strip()]
+    for wording in list(wordings):
+        words = WORD.findall(wording)
+        stems = [stem(word.lower()) for word in words]
+        for group in groups:
+            for phrase in group:
+                wanted = [stem(word.lower()) for word in WORD.findall(phrase)]
+                size = len(wanted)
+                at = next((i for i in range(len(stems)) if size and stems[i:i + size] == wanted), None)
+                if at is not None:
+                    others = [other for other in group if other != phrase]
+                    wordings += [" ".join([*words[:at], other, *words[at + size:]]) for other in others]
+    return " / ".join(dict.fromkeys(wordings))
+
+
 @dataclass
 class Section:
     heading: str
@@ -630,7 +662,8 @@ def cmd_list(args):
 
 def cmd_search(args):
     root = find_root()
-    query = " ".join(args.query)
+    typed = " ".join(args.query)
+    query = add_wordings(typed, load_same_words(root))
     hits = rank(load_notes(root), query)[: args.limit]
     if args.json:
         print(json.dumps([
@@ -662,7 +695,7 @@ def cmd_search(args):
         print(f"{NOTES}/{hit.note.slug}.md:{hit.section.line}")
         for problem in drift(root, hit.note):
             print(f"STALE: {problem}. Check the code before trusting this.")
-        if hit.wording != query:
+        if hit.wording != typed:
             print(f"(found as: {hit.wording})")
         if hit.missing:
             print(f"(does not mention: {', '.join(hit.missing)})")
