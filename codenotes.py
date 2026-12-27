@@ -284,6 +284,21 @@ def cmd_list(args):
     return 0
 
 
+def cmd_search(args):
+    root = find_root()
+    query = " ".join(args.query)
+    hits = rank(load_notes(root), query)[: args.limit]
+    if not hits:
+        print(f"no note mentions: {query}")
+        return 1
+    for hit in hits:
+        heading = f" > {hit.section.heading}" if hit.section.heading else ""
+        print(f"## {hit.note.title}{heading}")
+        print(f"{NOTES}/{hit.note.slug}.md:{hit.section.line}")
+        print(f"{hit.section.text}\n")
+    return 0
+
+
 # ----------------------------------------------------------------- command line
 
 
@@ -308,6 +323,11 @@ def build_parser():
     p.add_argument("--body", help="the note's text, or - to read it from standard input")
     p.set_defaults(run=cmd_new)
 
+    p = commands.add_parser("search", help="search the notes")
+    p.add_argument("query", nargs="+")
+    p.add_argument("-n", "--limit", type=int, default=3, help="how many notes (default 3)")
+    p.set_defaults(run=cmd_search)
+
     p = commands.add_parser("list", help="list every note")
     p.set_defaults(run=cmd_list)
     return parser
@@ -327,6 +347,9 @@ def main(argv=None):
     except Problem as problem:
         print(f"codenotes: {problem}", file=sys.stderr)
         return 2
+    except BrokenPipeError:  # `codenotes search x | head -1`
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
 
 
 if __name__ == "__main__":

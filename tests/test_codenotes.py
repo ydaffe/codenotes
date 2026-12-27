@@ -157,6 +157,14 @@ class Searching(Case):
         self.assertEqual(self.slugs("database webhook")[0], "rare")
         self.assertEqual(self.slugs("nothinglikethis"), [])
 
+    def test_search_prints_the_matching_section(self):
+        self.note("a", "## One\napples\n## Two\nwebhook retries", title="A")
+        code, out = self.run_cli("search", "webhook", "retry")
+        self.assertEqual(code, 0)
+        self.assertIn("## A > Two\nnotes/a.md:6\n", out)
+        self.assertNotIn("apples", out)
+        self.assertEqual(self.run_cli("search", "zebra")[0], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
