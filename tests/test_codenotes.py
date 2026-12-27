@@ -188,6 +188,12 @@ class Searching(Case):
         lines = (self.root / "notes/a.md").read_text().splitlines()
         self.assertEqual(lines[parts[1].line - 1], "## One")
 
+    def test_fences_inside_fences(self):
+        self.note("a", "````\n```\n# no [[x]]\n````\n# yes [[y]]\ntext\n~~~\n```\n# no\n~~~\n# also\nmore")
+        note = codenotes.load_notes(self.root)[0]
+        self.assertEqual([p.heading for p in codenotes.sections(note)], ["", "yes [[y]]", "also"])
+        self.assertEqual(codenotes.links(note), ["y"])
+
     def test_rare_words_count_more(self):
         for i in range(5):
             self.note(f"n{i}", "database database notes")
@@ -392,6 +398,10 @@ class StayingCurrent(Case):
     def test_a_note_on_the_whole_project_does_not_watch_itself(self):
         self.run_cli("new", "All", "--files", ".")
         self.assertEqual(self.run_cli("check")[0], 0)
+
+    def test_check_notices_unfinished_merges(self):
+        self.note("a", "text", title="A\n<<<<<<< HEAD\nseen: abc\n=======\nseen: def\n>>>>>>> other")
+        self.assertIn("a: has git conflict markers", self.run_cli("check")[1])
 
     def commit(self, message):
         self.git("add", "-A")

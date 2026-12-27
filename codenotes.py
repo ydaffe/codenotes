@@ -216,11 +216,9 @@ WIKI_LINK = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 
 def links(note):
     """Slugs this note points at with [[slug]], leaving out code blocks and code spans."""
-    found, fenced = [], False
-    for line in note.lines:
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-        elif not fenced:
+    found = []
+    for line, fenced in zip(note.lines, in_code(note.lines)):
+        if not fenced:
             found += [m.strip() for m in WIKI_LINK.findall(re.sub(r"`[^`]*`", "", line))]
     return list(dict.fromkeys(found))
 
@@ -498,6 +496,21 @@ def add_wordings(query, groups):
     return " / ".join(dict.fromkeys(wordings))
 
 
+def in_code(lines):
+    """For each line, whether it is part of a fenced code block."""
+    fence = ""
+    for line in lines:
+        mark = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence:
+            yield True
+            # Only a longer or equal fence of the same kind closes it, so ```` can wrap ```.
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        else:
+            fence = mark[1] if mark else ""
+            yield bool(fence)
+
+
 @dataclass
 class Section:
     heading: str
@@ -507,16 +520,14 @@ class Section:
 
 def sections(note):
     """Cut a note at its headings, so a search returns the useful part and not the file."""
-    found, heading, start, held, fenced = [], "", note.first_line, [], False
+    found, heading, start, held = [], "", note.first_line, []
 
     def close():
         text = "\n".join(held).strip("\n")
         if text.strip():
             found.append(Section(heading, start, text))
 
-    for number, line in enumerate(note.lines, note.first_line):
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
+    for number, (line, fenced) in enumerate(zip(note.lines, in_code(note.lines)), note.first_line):
         title = None if fenced else re.match(r"#{1,6}\s+(.+)", line)
         if title:
             close()
@@ -909,6 +920,9 @@ def cmd_check(args):
     count = 0
     for note in notes:
         problems = drift(root, note)
+        text = note.path.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"^<{7} ", text, re.M) and re.search(r"^>{7} ", text, re.M):
+            problems.append("has git conflict markers left in it")
         if note.broken:
             problems.append("the --- block at the top is never closed")
         problems += [f"links to [[{slug}]], which does not exist" for slug in links(note) if slug not in slugs]
