@@ -121,6 +121,12 @@ class Notes(Case):
         self.assertIn("tags: x, y\nfiles: a.py\n", text)
         self.assertTrue(text.endswith("---\n\npiped text\n"))
 
+    def test_show_accepts_what_other_commands_print(self):
+        self.note("sub/a", "hello", title="A")
+        for name in ("sub/a", "a", "notes/sub/a.md", "a.md"):
+            self.assertIn("hello", self.run_cli("show", name)[1])
+        self.assertEqual(self.run_cli("show", "zzz")[0], 2)
+
 
 class Terms(unittest.TestCase):
     def test_identifiers_are_split(self):

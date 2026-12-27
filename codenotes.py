@@ -131,6 +131,27 @@ def load_notes(root):
     return [load_note(path, folder) for path in paths]
 
 
+def get_note(notes, name):
+    """Look a note up by slug, file name or path, so whatever `search` printed works."""
+    wanted = name.replace("\\", "/")
+    if wanted.endswith(".md"):
+        wanted = wanted[:-3]
+    if wanted.startswith("./"):
+        wanted = wanted[2:]
+    if wanted.startswith(NOTES + "/"):
+        wanted = wanted[len(NOTES) + 1:]
+    for note in notes:
+        if note.slug == wanted:
+            return note
+    ends = [n for n in notes if n.slug.rsplit("/", 1)[-1] == wanted]
+    if len(ends) == 1:
+        return ends[0]
+    if ends:
+        raise Problem(f"'{name}' could be: " + ", ".join(n.slug for n in ends))
+    close = difflib.get_close_matches(wanted, [n.slug for n in notes], 3, 0.5)
+    raise Problem(f"no note called '{name}'" + (f". Close: {', '.join(close)}" if close else ""))
+
+
 # -------------------------------------------------------------------- searching
 
 
@@ -377,6 +398,12 @@ def cmd_search(args):
     return 0
 
 
+def cmd_show(args):
+    note = get_note(load_notes(find_root()), args.note)
+    print(note.path.read_text(encoding="utf-8-sig", errors="replace").rstrip())
+    return 0
+
+
 # ----------------------------------------------------------------- command line
 
 
@@ -414,6 +441,10 @@ def build_parser():
     p.add_argument("--budget", type=positive, default=800, help="roughly how many tokens to print (default 800)")
     p.add_argument("--json", action="store_true", help="full sections as JSON")
     p.set_defaults(run=cmd_search)
+
+    p = commands.add_parser("show", help="print one note")
+    p.add_argument("note")
+    p.set_defaults(run=cmd_show)
 
     p = commands.add_parser("list", help="list every note")
     p.set_defaults(run=cmd_list)
