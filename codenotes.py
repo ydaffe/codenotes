@@ -167,6 +167,35 @@ def terms(text):
     return found
 
 
+@dataclass
+class Section:
+    heading: str
+    line: int  # where it starts in the file, so an editor or an agent can jump there
+    text: str
+
+
+def sections(note):
+    """Cut a note at its headings, so a search returns the useful part and not the file."""
+    found, heading, start, held, fenced = [], "", note.first_line, [], False
+
+    def close():
+        text = "\n".join(held).strip("\n")
+        if text.strip():
+            found.append(Section(heading, start, text))
+
+    for number, line in enumerate(note.lines, note.first_line):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        title = None if fenced else re.match(r"#{1,6}\s+(.+)", line)
+        if title:
+            close()
+            heading, start, held = title.group(1).rstrip("# "), number, []
+        else:
+            held.append(line)
+    close()
+    return found or [Section("", note.first_line, "")]
+
+
 # --------------------------------------------------------------------- commands
 
 

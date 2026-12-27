@@ -135,5 +135,21 @@ class Terms(unittest.TestCase):
         self.assertEqual([codenotes.stem(w) for w in ("class", "status", "is")], ["class", "status", "is"])
 
 
+class Searching(Case):
+    def setUp(self):
+        super().setUp()
+        self.run_cli("init")
+
+    def slugs(self, query):
+        return [hit.note.slug for hit in codenotes.rank(codenotes.load_notes(self.root), query)]
+
+    def test_sections(self):
+        self.note("a", "intro\n## One\ntext\n```\n# not a heading\n```\n## Empty\n### Two\nmore")
+        parts = codenotes.sections(codenotes.load_notes(self.root)[0])
+        self.assertEqual([p.heading for p in parts], ["", "One", "Two"])
+        lines = (self.root / "notes/a.md").read_text().splitlines()
+        self.assertEqual(lines[parts[1].line - 1], "## One")
+
+
 if __name__ == "__main__":
     unittest.main()
