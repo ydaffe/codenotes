@@ -2,8 +2,8 @@
 title: Definitions are a guess
 tags: design, where, parser, regex
 files: codenotes.py#is_definition
-checked: 2026-12-26
-seen: aaf7db39e4
+checked: 2026-12-27
+seen: c03caa4d5d
 ---
 
 `where` decides what is a definition by looking at one line. A real parser needs a package for

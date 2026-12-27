@@ -7,7 +7,7 @@ was tried before, and what will break. codenotes keeps that in a `notes/` folder
 finds the right paragraph when it's needed, and warns when the code has changed
 since the note was written.
 
-It is one 34 KB Python file. It has no dependencies, index, database or background process.
+It is one Python file of about 50 KB. It has no dependencies, index, database or background process.
 
 ## Start
 
@@ -15,7 +15,7 @@ Copy `codenotes.py` into your project, then:
 
 ```bash
 python3 codenotes.py init       # makes notes/
-python3 codenotes.py agent      # adds about 175 tokens of instructions to AGENTS.md or CLAUDE.md
+python3 codenotes.py agent      # adds about 230 tokens of instructions to AGENTS.md or CLAUDE.md
 python3 codenotes.py suggest    # busy files with no note yet: good places to start
 ```
 
@@ -49,14 +49,24 @@ The provider sends duplicates within 5 seconds, so ...
 Prefer the `#` form: the note is then only questioned when that function changes.
 Link notes to each other with `[[another-note]]`.
 
+If your project has words of its own that mean the same, list them in `notes/_words.md`.
+Search then tries each one:
+
+```markdown
+- login = sign in, SSO
+- tenant = workspace, organisation
+```
+
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `search WORDS` | The best paragraphs from your notes, within a token budget. If the notes say little, it also shows matching definitions in the code. |
+| `search WORDS` | The best paragraphs from your notes, within a token budget. Give several wordings as `login / sign in`. If the notes say little, it also shows matching definitions in the code. |
 | `where NAME` | Where a function or class is defined and used, read from the code itself |
+| `why NAME` | The commit messages behind a function, plus its notes and `WHY:`, `HACK:` or `NOTE:` comments. Needs git |
 | `for FILE` | Notes that cover a file |
-| `check` | Notes whose code changed, plus broken links. Exits 1 if there are any, so it works in CI |
+| `check` | Notes whose code changed, plus broken links. Exits 1 if there are any, so it works in CI. Also reminds you of old notes that name no files |
+| `changes NOTE` | What changed in the code since the note was last checked. Needs git |
 | `verify NOTE` | Says you re-read a note and it is still right |
 | `suggest` | Files that change often and have no note |
 | `show`, `list`, `new`, `init`, `agent` | As named. Each has `--help` |

@@ -127,6 +127,16 @@ class Notes(Case):
         self.assertIn("tags: x, y\nfiles: a.py\n", text)
         self.assertTrue(text.endswith("---\n\npiped text\n"))
 
+    def test_titles_survive_as_typed(self):
+        for title in ('Why {files} is odd', '"Quoted" and "again"', "Why: it's 'so' # odd", "[x] done", "it's plain"):
+            out = self.run_cli("new", title)[1]
+            self.assertEqual(codenotes.load_note(self.root / out.strip(), self.root / "notes").title, title)
+        self.assertEqual(self.run_cli("new", "two\nseen: lines")[1].strip(), "notes/two-seen-lines.md")
+
+    def test_names_windows_reserves(self):
+        self.assertEqual(self.run_cli("new", "CON")[1].strip(), "notes/con-note.md")
+        self.assertEqual(self.run_cli("new", "Console")[1].strip(), "notes/console.md")
+
     def test_show_accepts_what_other_commands_print(self):
         self.note("sub/a", "hello", title="A")
         for name in ("sub/a", "a", "notes/sub/a.md", "a.md"):
@@ -178,6 +188,12 @@ class Searching(Case):
         lines = (self.root / "notes/a.md").read_text().splitlines()
         self.assertEqual(lines[parts[1].line - 1], "## One")
 
+    def test_fences_inside_fences(self):
+        self.note("a", "````\n```\n# no [[x]]\n````\n# yes [[y]]\ntext\n~~~\n```\n# no\n~~~\n# also\nmore")
+        note = codenotes.load_notes(self.root)[0]
+        self.assertEqual([p.heading for p in codenotes.sections(note)], ["", "yes [[y]]", "also"])
+        self.assertEqual(codenotes.links(note), ["y"])
+
     def test_rare_words_count_more(self):
         for i in range(5):
             self.note(f"n{i}", "database database notes")
@@ -208,6 +224,39 @@ class Searching(Case):
     def test_typos(self):
         self.note("a", "authentication tokens")
         self.assertEqual(self.slugs("authentcation"), ["a"])
+
+    def test_several_wordings(self):
+        self.note("auth", "The login page keeps a session.")
+        self.note("other", "A sign on the wall, and logic.")
+        self.assertEqual(self.slugs("credentials / login"), ["auth"])
+        self.assertEqual(self.slugs("password login session"), self.slugs("password login session / nothing"))
+        out = self.run_cli("search", "credentials / login")[1]
+        self.assertIn("(found as: login)", out)
+        self.assertNotIn("does not mention", out)
+        self.assertEqual(self.slugs(" / "), [])
+
+    def test_a_wording_that_finds_nothing_is_not_a_typo(self):
+        self.note("a", "business logic")
+        self.assertEqual(self.slugs("login / sso"), [])
+
+    def test_project_words(self):
+        self.note("auth", "The login page keeps a session.")
+        self.note("_words", "# Same words\n\n- login = sign in, SSO\nnot a group\n= \n")
+        self.assertEqual(codenotes.load_same_words(self.root), [["login", "sign in", "SSO"]])
+        out = self.run_cli("search", "sign", "in", "session")[1]
+        self.assertIn("notes/auth.md", out)
+        self.assertIn("(found as: login session)", out)
+        self.assertNotIn("_words", self.run_cli("list")[1])
+
+    def test_add_wordings(self):
+        groups = [["login", "sign in"], ["db", "database"]]
+        self.assertEqual(codenotes.add_wordings("Logins fail", groups), "Logins fail / sign in fail")
+        self.assertEqual(codenotes.add_wordings("sign the in tray", groups), "sign the in tray")
+        self.assertEqual(codenotes.add_wordings("db / x", groups), "db / x / database")
+
+    def test_a_path_is_one_wording(self):
+        self.note("a", "see src/auth.py")
+        self.assertEqual([hit.wording for hit in codenotes.rank(codenotes.load_notes(self.root), "src/auth.py")], ["src/auth.py"])
 
     def test_budget(self):
         for i in range(3):
@@ -295,6 +344,108 @@ class StayingCurrent(Case):
             self.assertIn("STALE: src/a.py changed", self.run_cli(*command)[1])
         self.assertEqual(len(json.loads(self.run_cli("search", "apples", "--json")[1])[0]["stale"]), 1)
 
+    def test_stale_notes_go_after_equal_ones(self):
+        self.run_cli("new", "Apples one", "--files", "src/a.py", "--body", "fruit")
+        self.file("src/b.py", "")
+        self.run_cli("new", "Apples two", "--files", "src/b.py", "--body", "fruit")
+
+        def order():
+            return [hit["note"] for hit in json.loads(self.run_cli("search", "apples", "--json")[1])]
+
+        self.assertEqual(order(), ["apples-one", "apples-two"])
+        self.file("src/a.py", "changed")
+        self.assertEqual(order(), ["apples-two", "apples-one"])
+
+    def test_check_reminds_about_old_notes_without_files(self):
+        self.run_cli("new", "Fresh")
+        self.assertNotIn("not confirmed", self.run_cli("check")[1])
+        self.note("old", "text", checked="2020-01-01")
+        self.note("undated", "text")
+        self.note("tied", "text", files="src/a.py", checked="2020-01-01", seen=codenotes.fingerprint(self.root, "src/a.py"))
+        code, out = self.run_cli("check")
+        self.assertEqual(code, 0)
+        self.assertIn("not confirmed in 90 days: old, undated\n", out)
+
+    def test_new_accepts_paths_as_shells_write_them(self):
+        os.chdir(self.root / "src")
+        given = ["src\\a.py", "./a.py", ".\\deep\\", "a.py", "src/a.py", str(self.root / "src/a.py"), "deep/*.py"]
+        for number, path in enumerate(given):
+            self.assertEqual(self.run_cli("new", f"Note {number}", "--files", path)[0], 0, path)
+        files = [note.files[0] for note in codenotes.load_notes(self.root)]
+        self.assertEqual(files, ["src/a.py", "src/a.py", "src/deep", "src/a.py", "src/a.py", "src/a.py", "src/deep/*.py"])
+        self.assertEqual(self.run_cli("new", "Outside", "--files", "../../x")[0], 2)
+
+    def test_verify_never_changes_the_text(self):
+        path = self.note("a", "one\x0ctwo\u2028three\x85four", title="A")
+        self.run_cli("verify", "a")
+        self.assertTrue(path.read_bytes().decode().endswith("---\none\x0ctwo\u2028three\x85four\n"))
+
+    def test_verify_refuses_other_encodings(self):
+        (self.root / "notes/a.md").write_bytes(b"---\ntitle: caf\xe9\n---\n")
+        self.assertIn("not saved as UTF-8", self.run_cli("verify", "a")[1])
+
+    def test_folders_leave_out_what_is_not_source(self):
+        self.file(".gitignore", "*.log\n")
+        for use_git in (False, True):
+            if use_git:
+                self.git("init", "-q")
+                self.file("src/debug.log", "1")
+            self.file("src/node_modules/x.js", "1")
+            for pattern in (".", "src", "src/**", "src/**/*"):
+                names = [p.relative_to(self.root).as_posix() for p in codenotes.covered(self.root, pattern)]
+                self.assertEqual([n for n in names if n != ".gitignore"], ["src/a.py", "src/deep/b.py"], (pattern, use_git))
+
+    def test_a_note_on_the_whole_project_does_not_watch_itself(self):
+        self.run_cli("new", "All", "--files", ".")
+        self.assertEqual(self.run_cli("check")[0], 0)
+
+    def test_check_notices_unfinished_merges(self):
+        self.note("a", "text", title="A\n<<<<<<< HEAD\nseen: abc\n=======\nseen: def\n>>>>>>> other")
+        self.assertIn("a: has git conflict markers", self.run_cli("check")[1])
+
+    def test_changes_says_where_things_moved(self):
+        self.file("src/a.py", "def go():\n    pass\n")
+        self.run_cli("new", "Go", "--files", "src/a.py#go")
+        self.run_cli("new", "File", "--files", "src/deep/b.py")
+        (self.root / "src/a.py").rename(self.root / "core.py")
+        (self.root / "src/deep/b.py").rename(self.root / "b.py")
+        self.assertIn("change `files:` to: core.py#go\n", self.run_cli("changes", "go")[1])
+        self.assertIn("change `files:` to: b.py\n", self.run_cli("changes", "file")[1])
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-qm", message)
+
+    def test_changes_shows_the_difference(self):
+        self.git("init", "-q")
+        self.file("lib.py", "def go():\n    return 1\n\ndef other():\n    return 1\n")
+        self.run_cli("new", "Go", "--files", "lib.py#go")
+        self.assertIn("nothing it covers has changed", self.run_cli("changes", "go")[1])
+        self.commit("first")
+        self.file("lib.py", "def go():\n    return 2\n\ndef other():\n    return 2\n")
+        self.commit("second")
+        self.git("commit", "--amend", "-qm", "rewritten")
+        out = self.run_cli("changes", "go")[1]
+        self.assertIn("-    return 1\n+    return 2\n", out)
+        self.assertNotIn("other", out)
+        self.assertIn("verify go", out)
+
+    def test_changes_without_an_old_version(self):
+        self.run_cli("new", "A", "--files", "src/a.py")
+        self.file("src/a.py", "changed")
+        self.assertIn("no commits to show", self.run_cli("changes", "a")[1])
+
+    def test_changes_lists_commits_for_folders_and_missing_files(self):
+        self.git("init", "-q")
+        self.run_cli("new", "Both", "--files", "src/deep,src/a.py")
+        self.commit("first")
+        self.file("src/deep/b.py", "changed")
+        (self.root / "src/a.py").unlink()
+        self.commit("changed two things")
+        out = self.run_cli("changes", "both")[1]
+        self.assertIn("## src/a.py: no longer exists", out)
+        self.assertEqual(out.count("changed two things"), 2)
+
     def test_for(self):
         self.run_cli("new", "Deep things", "--files", "src/deep")
         os.chdir(self.root / "src")
@@ -345,9 +496,9 @@ class Code(Case):
         yes = ["def go(self):", "async def go():", "class go(Base):", "func (s *Srv) go(x int) {", "pub fn go<T>() {",
                "export const go = 1", "go = 5", "go: int = 5", "  go: function () {", "public static List<X> go(int a) {",
                "CREATE TABLE go (", "#define go 1", "export default function go() {", "  go = async () => {",
-               "function go() {", "interface go {", "void Server::go(int x) {"]
+               "function go() {", "interface go {", "  go() {", "  static async go(a, b = f()) {", "  go(a: number): string {", "void Server::go(int x) {"]
         no = ["go()", "return go(x)", "x = go(y)", "if go == 1:", "go == 1", "await go()", "import go", "  go = 5",
-              "new go(", "# we go(there)", "self.go(x)", "foo(go=1)", "let x = go", "  lambda: go(1),", "Ensure all go (i.e. string) models resolve.", "the default type go is",
+              "new go(", "# we go(there)", "self.go(x)", "foo(go=1)", "let x = go", "  lambda: go(1),", "go('x', function () {", "go(() => {", "if (go()) {", "Ensure all go (i.e. string) models resolve.", "the default type go is",
               "def gone():", "int x = go(1);"]
         self.assertEqual([t for t in yes if not codenotes.is_definition("go", t)], [])
         self.assertEqual([t for t in no if codenotes.is_definition("go", t)], [])
@@ -359,6 +510,114 @@ class Code(Case):
             self.assertEqual(code, 0 if note_exists else 1)
             self.assertIn("in the code: lib.py:1  def load_config():", out)
             (self.root / "notes/n.md").unlink(missing_ok=True)
+
+    def test_why(self):
+        self.git("init", "-q")
+        source = "def other():\n    return 0\n\ndef retry():\n    return {}\n"
+        for value, message in ((1, "Add retry"), (2, "Retry twice\n\nThe provider drops the first call.\n\nSigned-off-by: Someone <s@example.com>")):
+            self.file("app/pay.py", source.format(value))
+            self.git("add", "app")
+            self.git("commit", "-qm", message)
+        self.file("app/pay.py", "# not committed\n" * 9 + source.format(2).replace("return 0", "return 9"))
+        self.git("commit", "-qam", "Change other")
+        self.file("app/pay.py", "# moved\n" * 5 + source.format(2))
+        self.run_cli("new", "Retries", "--files", "app/pay.py#retry")
+        code, out = self.run_cli("why", "retry")
+        self.assertEqual(code, 0)
+        self.assertIn("notes/retries.md  Retries\n", out)
+        self.assertIn("The provider drops the first call.", out)
+        self.assertIn("Add retry", out)
+        self.assertNotIn("Someone", out)
+        self.assertNotIn("Change other", out)
+        self.assertEqual(self.run_cli("why", "app/pay.py#retry"), (code, out))
+
+    def test_comments_that_explain(self):
+        self.git("init", "-q")
+        self.file("pay.py", "# WHY: the provider drops\n# the first call\n@retry\ndef pay():\n    x = 1  # HACK(sam): off by one\n    return x\n\n# NOTE: elsewhere\n")
+        self.file("pay.js", "/* NOTE: refunds are\n * asynchronous\n */\nlet note = 'NOTE: not a comment'\n")
+        self.file("guide.md", "# NOTE: documents are skipped\n")
+        found = {note.slug: note.lines[0] for note in codenotes.code_comments(self.root)}
+        self.assertEqual(found, {
+            "pay.py:1": "WHY: the provider drops the first call",
+            "pay.py:5": "HACK(sam): off by one",
+            "pay.py:8": "NOTE: elsewhere",
+            "pay.js:1": "NOTE: refunds are asynchronous",
+        })
+        self.assertIn("in a comment: pay.js:1  NOTE: refunds", self.run_cli("search", "asynchronous", "refunds")[1])
+        self.git("add", ".")
+        self.git("commit", "-qm", "Add pay")
+        out = self.run_cli("why", "pay")[1]
+        self.assertIn("pay.py:1  WHY: the provider", out)
+        self.assertIn("pay.py:5  HACK", out)
+        self.assertNotIn("elsewhere", out)
+
+    def test_why_in_a_project_inside_a_bigger_repository(self):
+        inner = self.root / "app"
+        self.git("init", "-q")
+        self.file("app/pay.py", "def retry():\n    return 1\n")
+        self.git("add", "app")
+        self.git("commit", "-qm", "Add retry")
+        os.chdir(inner)
+        self.run_cli("init")
+        self.assertIn("Add retry", self.run_cli("why", "retry")[1])
+
+    def test_why_asks_when_a_name_is_unclear(self):
+        self.file("a.py", "class A:\n    def go(self):\n        pass\n")
+        self.file("b.py", "class B:\n    def go(self):\n        pass\n")
+        self.file("tests/test_a.py", "def go():\n    pass\ndef load():\n    pass\n")
+        self.assertEqual(codenotes.find_definition(self.root, "A.go"), ("a.py", "A.go"))
+        self.assertEqual(codenotes.find_definition(self.root, "load"), ("lib.py", "load"))
+        code, out = self.run_cli("why", "go")
+        self.assertEqual(code, 2)
+        self.assertIn("defined 2 times", out)
+        for name in ("nope", "gone.py#x", "../x#y"):
+            self.assertEqual(self.run_cli("why", name)[0], 2)
+
+    def test_line_numbers_match_git(self):
+        self.file("feed.py", "x = 1\n\x0c\ndef feed():\n    pass\n")
+        self.assertEqual(self.paths("feed"), ["feed.py:3"])
+        self.git("init", "-q")
+        self.assertEqual(self.paths("feed"), ["feed.py:3"])
+
+    def test_where_skips_files_it_cannot_read(self):
+        real = Path.read_bytes
+
+        def read(path):
+            if path.name == "main.py":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+
+        with mock.patch.object(Path, "read_bytes", read):
+            self.assertEqual(self.paths("load"), ["lib.py:1"])
+
+    def test_file_errors_are_one_line(self):
+        (self.root / "sub").mkdir()
+        os.chdir(self.root / "sub")
+        self.file("sub/notes", "a file, not a folder")
+        code, out = self.run_cli("init")
+        self.assertEqual((code, out.count("\n")), (2, 1))
+
+    def test_a_definition_is_followed_to_its_real_end(self):
+        """The last line of go is always `return 1`, and z is never part of it."""
+        sources = {
+            "text at the margin": 'def go():\n    s = """\nSELECT\n"""\n    return 1\n\ndef z():\n    pass\n',
+            "preprocessor": "int go(int a) {\n#ifdef X\n  a++;\n#endif\n  return 1;\n}\nint z(void) {\n}\n",
+            "template string": "function go() {\n  const a = `\nhello\n`\n  return 1\n}\nfunction z() {\n}\n",
+            "brace on its own line": "int go(int a)\n{\n  return 1;\n}\nint z(void)\n{\n}\n",
+            "long header": "def go(\n    a,\n) -> int:\n    return 1\n\nz = 2\n",
+            "last method of a class": "class A {\n  go() {\n    return 1\n  }\n}\nclass z {\n}\n",
+            "lone quotes": "def go():\n    a = \"\'\'\'\"\n    return 1\n\ndef z():\n    pass\n",
+        }
+        for case, source in sources.items():
+            text = codenotes.block(source, "go")
+            self.assertIn("return 1", text, case)
+            self.assertNotIn("z", text, case)
+            self.assertLess(text.count("}"), 2, case)
+
+    def test_decorators_belong_to_the_function(self):
+        source = '@first\n@app.get(\n    "/x",\n)\ndef go():\n    pass\n'
+        self.assertEqual(codenotes.block("a = 1\n" + source, "go"), source.rstrip())
+        self.assertEqual(codenotes.block("if a:\n    b()\ndef go():\n    pass\n", "go"), "def go():\n    pass")
 
     def test_suggest(self):
         self.git("init", "-q")

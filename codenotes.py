@@ -22,6 +22,7 @@ __version__ = "0.1.0"
 
 NOTES = "notes"
 TEMPLATE = "_template.md"  # marks the project root, and is what `new` copies
+SAME_WORDS = "_words.md"  # optional lines such as: login = sign in, SSO
 
 DEFAULT_TEMPLATE = """\
 ---
@@ -74,7 +75,17 @@ def walk(folder):
             yield Path(base) / name
 
 
-def git(root, *args):
+def project_files(root):
+    """Every file that belongs to the project: not ignored by git, not a dependency, not a note."""
+    listed = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    paths = walk(root) if listed is None else (root / name for name in listed.split("\0") if name)
+    for path in paths:
+        parts = path.relative_to(root).parts
+        if parts[0] != NOTES and SKIP_DIRS.isdisjoint(parts[:-1]):
+            yield path
+
+
+def git(root, *args, raw=False):
     """Output of a git command run in root, or None when git cannot help."""
     try:
         done = subprocess.run(
@@ -84,7 +95,7 @@ def git(root, *args):
         return None
     # git grep exits 1 for "nothing found", which is an answer.
     if done.returncode == 0 or (args[0] == "grep" and done.returncode == 1):
-        return done.stdout.decode("utf-8", "replace")
+        return done.stdout if raw else done.stdout.decode("utf-8", "replace")
     return None
 
 
@@ -99,13 +110,23 @@ def as_list(value):
     return [item.strip().strip("\"'") for item in value.split(",") if item.strip()]
 
 
+def split_lines(text):
+    """Lines as git and editors count them.
+
+    str.splitlines also cuts at form feeds and a few Unicode characters, which would give
+    wrong line numbers and turn those characters into newlines when a note is written back.
+    """
+    lines = text.replace("\r\n", "\n").split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
+
+
 def parse(text):
     """Split a note into (meta, body lines, line number of the first body line).
 
     Only the small part of YAML that notes need: `key: value`, comma lists,
     [a, b] lists and "- item" lists. meta is None when the block never closes.
     """
-    lines = text.splitlines()
+    lines = split_lines(text)
     if not lines or lines[0].strip() != "---":
         return {}, lines, 1
     meta, key = {}, None
@@ -121,7 +142,7 @@ def parse(text):
             key, _, value = bare.partition(":")
             key, value = key.strip().lower(), value.strip()
             if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
+                value = value[1:-1].replace("''", "'") if value[0] == "'" else value[1:-1]
             meta[key] = value
     return None, lines, 1
 
@@ -195,11 +216,9 @@ WIKI_LINK = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 
 def links(note):
     """Slugs this note points at with [[slug]], leaving out code blocks and code spans."""
-    found, fenced = [], False
-    for line in note.lines:
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-        elif not fenced:
+    found = []
+    for line, fenced in zip(note.lines, in_code(note.lines)):
+        if not fenced:
             found += [m.strip() for m in WIKI_LINK.findall(re.sub(r"`[^`]*`", "", line))]
     return list(dict.fromkeys(found))
 
@@ -217,33 +236,82 @@ def covered(root, pattern):
     exact = root / pattern  # tried first: src/[id].tsx is a real file name, not a glob
     if exact.is_file():
         found = [exact]
-    elif exact.is_dir():
-        found = [p for p in exact.rglob("*") if p.is_file()]
     else:
-        found = [p for p in root.glob(pattern) if p.is_file()]
-    return sorted(p for p in found if root in p.resolve().parents and "__pycache__" not in p.parts)
+        # Build output and ignored files differ between machines, so they must not make a note stale.
+        if exact.is_dir():
+            found = [p for p in project_files(root) if exact == root or exact in p.parents]
+        else:
+            # Python before 3.13 reads a final ** as folders only.
+            matches = set(root.glob(pattern + "/*" if pattern.endswith("**") else pattern))
+            found = [p for p in project_files(root) if p in matches]
+        found = [p for p in found if p.is_file()]
+    return sorted(p for p in found if root in p.resolve().parents)
+
+
+def span(lines, name):
+    """Where one definition, such as login or Session.close, starts and ends. None when it is not there.
+
+    Decorators above it count as part of it. The end is a guess from indentation and braces,
+    which holds for Python and for normally formatted code.
+    """
+    start, end = 0, len(lines)
+    for part in name.split("."):
+        start = next((i for i in range(start, end) if is_definition(part, lines[i])), None)
+        if start is None:
+            return None
+        end = end_of(lines, start, end)
+    while not lines[end - 1].strip():
+        end -= 1
+    return with_decorators(lines, start), end
+
+
+OPENS = re.compile(r"\{\s*(?://.*|/\*.*\*/\s*)?$")
+DIRECTIVE = re.compile(r"#\s*(?:if|ifdef|ifndef|elif|else|endif|define|undef|pragma|include|error)\b")
+
+
+def indent(line):
+    return len(line) - len(line.lstrip())
+
+
+def end_of(lines, start, limit, strings=True):
+    """The line after a definition: its closing brace, or the next line indented no deeper."""
+    depth, braced, quote = indent(lines[start]), False, None
+    for i in range(start, limit):
+        line, bare = lines[i], lines[i].strip()
+        if i > start and bare and not quote and indent(line) <= depth:
+            if bare[0] == "}" and (braced or indent(line) == depth):
+                return i + 1
+            # Inside braces, or in C between #if and #endif, text may sit at the margin.
+            if not braced and not DIRECTIVE.match(bare) and bare[0] not in ")]{":
+                return i
+        if not quote and (i == start or indent(line) <= depth) and OPENS.search(line):
+            braced = True
+        for mark in re.findall(r"\"\"\"|\'\'\'", line) if strings else ():
+            quote = None if quote == mark else quote or mark
+    # A quote that never closes was not really a string, so look again without them.
+    return end_of(lines, start, limit, strings=False) if quote else limit
+
+
+def with_decorators(lines, start):
+    depth, top, i = indent(lines[start]), start, start - 1
+    while i >= 0 and lines[i].strip() and indent(lines[i]) >= depth:
+        bare = lines[i].strip()
+        if indent(lines[i]) == depth:
+            if bare[0] == "@":
+                top = i
+            elif bare[0] != ")":
+                break
+        elif top == i + 1 or start == i + 1:
+            break  # deeper lines only belong here inside a decorator's brackets
+        i -= 1
+    return top
 
 
 def block(text, name):
-    """The source of one definition, such as login or Session.close. None when it is not there.
-
-    It runs from the definition to the next line that is indented no deeper, which holds
-    for Python and for normally formatted code with braces.
-    """
-    for part in name.split("."):
-        lines = text.splitlines()
-        start = next((i for i, line in enumerate(lines) if is_definition(part, line)), None)
-        if start is None:
-            return None
-        depth = len(lines[start]) - len(lines[start].lstrip())
-        end = start + 1
-        while end < len(lines):
-            bare = lines[end].lstrip()
-            if bare and len(lines[end]) - len(bare) <= depth and bare[0] not in ")]}{":
-                break
-            end += 1
-        text = "\n".join(lines[start:end]).rstrip()
-    return text
+    """The source of one definition, or None when it is not there."""
+    lines = split_lines(text)
+    found = span(lines, name)
+    return "\n".join(lines[slice(*found)]).rstrip() if found else None
 
 
 def fingerprint(root, pattern):
@@ -252,27 +320,35 @@ def fingerprint(root, pattern):
     The pattern itself is hashed too, so entries can be reordered by hand. Line
     endings are evened out, so a Windows checkout does not look like a change.
     """
-    files = covered(root, pattern)
+    root = root.resolve()
+    return digest(pattern, [(p.relative_to(root).as_posix(), p.read_bytes()) for p in covered(root, pattern)])
+
+
+def digest(pattern, files):
+    """The fingerprint of some (path, bytes) pairs, which may come from disk or from git."""
     if not files:
         return None
     total = hashlib.sha256(pattern.encode())
     name = pattern.partition("#")[2]
     if name:  # src/auth.py#Session.close watches that one definition, not the whole file
-        blocks = [block(path.read_text(encoding="utf-8", errors="replace"), name) for path in files]
+        blocks = [block(data.decode("utf-8", "replace"), name) for _, data in files]
         if not any(blocks):
             return None
         total.update("\0".join(filter(None, blocks)).encode())
         return total.hexdigest()[:10]
-    for path in files:
-        total.update(path.relative_to(root.resolve()).as_posix().encode() + b"\0")
-        total.update(hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).digest())
+    for path, data in files:
+        total.update(path.encode() + b"\0")
+        total.update(hashlib.sha256(data.replace(b"\r\n", b"\n")).digest())
     return total.hexdigest()[:10]
 
 
 def set_meta(path, values):
     """Change some frontmatter keys in place and leave every other line alone."""
-    text = path.read_bytes().decode("utf-8-sig")
-    lines = text.splitlines()
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise Problem(f"{path.name} is not saved as UTF-8. Save it as UTF-8 and try again") from None
+    lines = split_lines(text)
     if not lines or lines[0].strip() != "---":
         lines = ["---", "---", ""] + lines
     end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
@@ -314,6 +390,22 @@ def drift(root, note):
         elif now not in note.seen:
             problems.append(f"{pattern} changed" + (f" since {note.checked}" if note.checked else ""))
     return problems
+
+
+def checked_version(root, note, pattern):
+    """The text a note was last checked against, found in git by its fingerprint.
+
+    Nothing about git is stored in the note. A commit id would be lost in a rebase or a
+    squash merge, and `verify` usually runs before the change it approves is committed.
+    """
+    path, _, name = pattern.partition("#")
+    commits = git(root, "log", "-200", "--format=%H", "--", f":(literal){path}")
+    for commit in (commits or "").split():
+        data = git(root, "show", f"{commit}:./{path}", raw=True)
+        if data is not None and digest(pattern, [(path, data)]) in note.seen:
+            text = data.decode("utf-8", "replace")
+            return block(text, name) if name else text
+    return None
 
 
 # -------------------------------------------------------------------- searching
@@ -373,6 +465,52 @@ def query_terms(query):
     return list(dict.fromkeys(terms(" ".join(words) or query)))
 
 
+def load_same_words(root):
+    """Groups of words that mean the same in this project, from notes/_words.md."""
+    path = root / NOTES / SAME_WORDS
+    if not path.is_file():
+        return []
+    groups = []
+    for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        first, equals, rest = line.strip().lstrip("-*").partition("=")
+        group = [phrase.strip() for phrase in [first, *rest.split(",")] if phrase.strip()]
+        if equals and len(group) > 1:
+            groups.append(group)
+    return groups
+
+
+def add_wordings(query, groups):
+    """Repeat a query once for each phrase that means the same as one in it."""
+    wordings = [w.strip() for w in re.split(r"\s/\s", query) if w.strip()]
+    for wording in list(wordings):
+        words = WORD.findall(wording)
+        stems = [stem(word.lower()) for word in words]
+        for group in groups:
+            for phrase in group:
+                wanted = [stem(word.lower()) for word in WORD.findall(phrase)]
+                size = len(wanted)
+                at = next((i for i in range(len(stems)) if size and stems[i:i + size] == wanted), None)
+                if at is not None:
+                    others = [other for other in group if other != phrase]
+                    wordings += [" ".join([*words[:at], other, *words[at + size:]]) for other in others]
+    return " / ".join(dict.fromkeys(wordings))
+
+
+def in_code(lines):
+    """For each line, whether it is part of a fenced code block."""
+    fence = ""
+    for line in lines:
+        mark = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence:
+            yield True
+            # Only a longer or equal fence of the same kind closes it, so ```` can wrap ```.
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        else:
+            fence = mark[1] if mark else ""
+            yield bool(fence)
+
+
 @dataclass
 class Section:
     heading: str
@@ -382,16 +520,14 @@ class Section:
 
 def sections(note):
     """Cut a note at its headings, so a search returns the useful part and not the file."""
-    found, heading, start, held, fenced = [], "", note.first_line, [], False
+    found, heading, start, held = [], "", note.first_line, []
 
     def close():
         text = "\n".join(held).strip("\n")
         if text.strip():
             found.append(Section(heading, start, text))
 
-    for number, line in enumerate(note.lines, note.first_line):
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
+    for number, (line, fenced) in enumerate(zip(note.lines, in_code(note.lines)), note.first_line):
         title = None if fenced else re.match(r"#{1,6}\s+(.+)", line)
         if title:
             close()
@@ -408,11 +544,16 @@ class Hit:
     section: Section
     score: float
     missing: list  # words of the query that appear nowhere in the note
+    wording: str = ""  # which of the wordings found it
 
 
 def rank(notes, query):
-    """BM25 over sections; a note scores as much as its best section."""
-    wanted = query_terms(query)
+    """BM25 over sections; a note scores as much as its best section.
+
+    "login / sign in" is two wordings of one question. Each is scored on its own and a
+    note keeps its best, so an extra wording can only add results, never push one down.
+    """
+    wordings = [w.strip() for w in re.split(r"\s/\s", query) if w.strip()]
     parts = []
     for note in notes:
         # Words in the title and tags say what a note is about, so they count extra.
@@ -431,9 +572,22 @@ def rank(notes, query):
     holders = Counter()  # in how many notes a term appears
     for term, _ in {(t, note.slug) for note, _, counts in parts for t in counts}:
         holders[term] += 1
+    best = {}
+    for wording in wordings:
+        # With several wordings, one that finds nothing is no typo. "login" must not become "logic".
+        for hit in rank_wording(parts, holders, len(notes), wording, fix_typos=len(wordings) == 1):
+            if hit.note.slug not in best or hit.score > best[hit.note.slug].score:
+                best[hit.note.slug] = hit
+    return sorted(best.values(), key=lambda hit: (-hit.score, hit.note.slug))
+
+
+def rank_wording(parts, holders, note_count, query, fix_typos):
+    wanted = query_terms(query)
+    if not wanted:
+        return []
     # A term no note contains is probably a typo, so try the nearest one that exists.
     for i, term in enumerate(wanted):
-        if term not in holders and len(term) > 3:
+        if fix_typos and term not in holders and len(term) > 3:
             wanted[i] = (difflib.get_close_matches(term, holders, 1, 0.8) or [term])[0]
     average = sum(sum(counts.values()) for _, _, counts in parts) / len(parts) or 1
     best = {}
@@ -443,25 +597,25 @@ def rank(notes, query):
         score = 0.0
         for term in wanted:
             if counts[term]:
-                rarity = math.log(1 + (len(notes) - holders[term] + 0.5) / (holders[term] + 0.5))
+                rarity = math.log(1 + (note_count - holders[term] + 0.5) / (holders[term] + 0.5))
                 score += rarity * counts[term] * 2.2 / (counts[term] + 1.2 * length)
                 present.setdefault(note.slug, set()).add(term)
         if score and (note.slug not in best or score > best[note.slug].score):
-            best[note.slug] = Hit(note, section, score, [])
+            best[note.slug] = Hit(note, section, score, [], query)
     # A note matching every word beats one that repeats a single word many times.
     typed = {term: word.lower() for word in WORD.findall(query) for term in terms(word)}
     for hit in best.values():
         missing = [t for t in wanted if t not in present[hit.note.slug]]
         hit.score *= 1 - len(missing) / len(wanted)
         hit.missing = list(dict.fromkeys(typed.get(t, t) for t in missing))
-    return sorted(best.values(), key=lambda hit: (-hit.score, hit.note.slug))
+    return list(best.values())
 
 
 def trim(text, tokens):
     """Cut a text at a line end to about this many tokens (4 characters each)."""
     if len(text) <= tokens * 4:
         return text, 0
-    lines, used = text.splitlines(), 0
+    lines, used = split_lines(text), 0
     for i, line in enumerate(lines):
         used += len(line) + 1
         if used > tokens * 4:
@@ -509,6 +663,8 @@ def is_definition(name, text):
         # name = ... at the left margin, and `name = (` or `name: function` inside objects
         or re.match(rf"{name}\s*(?::[^=]+)?=(?!=)", text)
         or re.match(rf"\s*(?:async\s+)?{name}\s*[:=]\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>)", text)
+        # name(...) { as a method in a JavaScript class
+        or re.match(rf"\s*(?:(?:static|async|get|set|{MODIFIERS})\s+)*[*#]?{name}\s*\((?:[^()]|\([^()]*\))*\)[^(){{}};=]*\{{\s*$", text)
         # public static int name(...) {
         or re.match(rf"{NOT_A_TYPE}\s*(?:[\w<>\[\],.*&:?]+\s+)+[*&]?(?:\w+::)*{name}\s*\((?:[^;]*[{{(,)])?\s*$", text)
     )
@@ -537,15 +693,41 @@ def scan(root, name):
     lines = []
     for path in walk(root):
         relative = path.relative_to(root).as_posix()
-        if relative.startswith(NOTES + "/") or path.stat().st_size > 1_000_000:
+        try:
+            if relative.startswith(NOTES + "/") or path.stat().st_size > 1_000_000:
+                continue
+            data = path.read_bytes()
+        except OSError:  # a dangling link, or a file this person may not read
             continue
-        data = path.read_bytes()
         if b"\0" in data[:8000] or name.encode() not in data:
             continue
-        for number, text in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+        for number, text in enumerate(split_lines(data.decode("utf-8", "replace")), 1):
             if whole.search(text):
                 lines.append(Line(relative, number, text.rstrip()))
     return lines
+
+
+def find_definition(root, name):
+    """Turn load, Session.close or src/db.py#load into (path, name), or explain what is unclear."""
+    path, given, inner = name.partition("#")
+    if given:
+        if not (root / path).is_file() or not covered(root, path):
+            raise Problem(f"no file called '{path}' (paths start at {root})")
+        return path, inner
+    *owner, last = re.split(r"\.|::", name.rstrip("()"))
+    found = [line for line in find_in_code(root, last) if line.defines]
+    if owner:
+        homes = {line.path for line in find_in_code(root, owner[-1]) if line.defines}
+        found = [line for line in found if line.path in homes]
+    outside_tests = [line for line in found if reading_order(line)[1] == 0]
+    found = outside_tests or found
+    if not found:
+        raise Problem(f"nothing in the code defines {name}")
+    paths = list(dict.fromkeys(line.path for line in found))
+    if len(paths) > 1 or (len(found) > 1 and not owner):
+        places = "".join(f"\n  {show_line(line)}" for line in found[:10])
+        raise Problem(f"{name} is defined {len(found)} times. Say which, as path#name or path#Class.name:{places}")
+    return paths[0], ".".join([owner[-1], last]) if owner else last
 
 
 def show_line(line):
@@ -570,32 +752,53 @@ def cmd_init(args):
 
 
 def slugify(title):
-    return re.sub(r"[\W_]+", "-", title.lower()).strip("-")[:60].strip("-")
+    slug = re.sub(r"[\W_]+", "-", title.lower()).strip("-")[:60].strip("-")
+    # Windows cannot create files with these names, whatever the extension.
+    return slug + "-note" if re.fullmatch(r"con|prn|aux|nul|com\d|lpt\d", slug) else slug
+
+
+def quoted(value):
+    """A value as YAML, in quotes only when other Markdown tools would misread it without."""
+    if re.search(r": |:$| #|^[\W_]", value):
+        return "'" + value.replace("'", "''") + "'"
+    return value
+
+
+def from_root(root, pattern):
+    """A path the way notes store it: from the project root, with forward slashes.
+
+    Accepts what a shell completes, such as .\\src\\a.py, a full path, or a path from a subfolder.
+    """
+    path, mark, name = pattern.partition("#")
+    if fingerprint(root, pattern.replace("\\", "/")) is None or path.startswith("."):
+        path = os.path.relpath(os.path.join(os.path.realpath(os.getcwd()), path.replace("\\", "/")), root.resolve())
+    return path.replace("\\", "/").rstrip("/") + mark + name
 
 
 def cmd_new(args):
     root = find_root()
-    slug = slugify(args.title)
+    title = " ".join(args.title.split())
+    slug = slugify(title)
     if not slug:
         raise Problem("the title needs at least one letter or digit")
     path = root / NOTES / f"{slug}.md"
     if path.exists():
         raise Problem(f"{NOTES}/{slug}.md already exists. Add to it instead of starting another")
+    args.files = [from_root(root, pattern) for pattern in args.files]
     for pattern in args.files:
         if fingerprint(root, pattern) is None:
             raise Problem(f"nothing matches '{pattern}' (paths start at {root})")
     text = (root / NOTES / TEMPLATE).read_text(encoding="utf-8")
-    values = {"title": args.title, "tags": ", ".join(args.tags), "files": ", ".join(args.files)}
-    for key, value in values.items():
-        text = text.replace("{" + key + "}", value)
+    values = {"title": quoted(title), "tags": ", ".join(args.tags), "files": ", ".join(args.files)}
+    # One pass, so a title that contains {files} is left alone.
+    text = re.sub(r"\{(title|tags|files)\}", lambda match: values[match[1]], text)
     text = re.sub(r"[ \t]+$", "", text, flags=re.M)
     if args.body:
         body = sys.stdin.read() if args.body == "-" else args.body
         end = text.find("\n---", 3)
         text = (text[: end + 4] if end > 0 else "") + "\n\n" + body.strip() + "\n"
     write(path, text)
-    if args.files:
-        stamp(root, load_note(path, root / NOTES))
+    stamp(root, load_note(path, root / NOTES))
     print(f"{NOTES}/{slug}.md")
     return 0
 
@@ -612,8 +815,11 @@ def cmd_list(args):
 
 def cmd_search(args):
     root = find_root()
-    query = " ".join(args.query)
+    typed = " ".join(args.query)
+    query = add_wordings(typed, load_same_words(root))
     hits = rank(load_notes(root), query)[: args.limit]
+    # A stale note is still shown, but a current one that matches nearly as well goes first.
+    hits.sort(key=lambda hit: hit.score * (0.7 if drift(root, hit.note) else 1), reverse=True)
     if args.json:
         print(json.dumps([
             {
@@ -644,6 +850,8 @@ def cmd_search(args):
         print(f"{NOTES}/{hit.note.slug}.md:{hit.section.line}")
         for problem in drift(root, hit.note):
             print(f"STALE: {problem}. Check the code before trusting this.")
+        if hit.wording != typed:
+            print(f"(found as: {hit.wording})")
         if hit.missing:
             print(f"(does not mention: {', '.join(hit.missing)})")
         text, cut = trim(hit.section.text, max(left, 40))
@@ -652,14 +860,17 @@ def cmd_search(args):
             print(f"({cut} more lines in the file)")
         print()
         left -= len(text) // 4 + 25
-    asked = {w.lower() for w in WORD.findall(query)} - STOPWORDS
+    asked = {w.lower() for w in WORD.findall(hits[0].wording)} - STOPWORDS
     if len(hits[0].missing) * 2 >= max(1, len(asked)):  # the best note is a weak match
         search_code_instead(root, query)
     return 0
 
 
 def search_code_instead(root, query):
-    """When the notes have little to say, point at definitions named in the question."""
+    """When the notes have little to say, point at comments that explain, and definitions."""
+    for hit in rank(code_comments(root), query)[:3]:
+        if len(hit.missing) * 2 < len(query_terms(query)):
+            print(f"in a comment: {hit.note.slug}  {hit.note.lines[0]}")
     words = [w for w in re.findall(r"\w+", query) if len(w) > 2 and w.lower() not in STOPWORDS]
     for word in list(dict.fromkeys(words))[:6]:
         for line in [found for found in find_in_code(root, word) if found.defines][:3]:
@@ -688,6 +899,20 @@ def cmd_verify(args):
     return 0
 
 
+OLD_AFTER_DAYS = 90
+
+
+def untied_and_old(note):
+    """True for a note that names no files and that nobody has confirmed for a while."""
+    if note.files:
+        return False
+    try:
+        checked = datetime.date(*map(int, note.checked.split("-")))
+    except (TypeError, ValueError):
+        return True
+    return (datetime.date.today() - checked).days > OLD_AFTER_DAYS
+
+
 def cmd_check(args):
     root = find_root()
     notes = load_notes(root)
@@ -695,14 +920,65 @@ def cmd_check(args):
     count = 0
     for note in notes:
         problems = drift(root, note)
+        text = note.path.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"^<{7} ", text, re.M) and re.search(r"^>{7} ", text, re.M):
+            problems.append("has git conflict markers left in it")
         if note.broken:
             problems.append("the --- block at the top is never closed")
         problems += [f"links to [[{slug}]], which does not exist" for slug in links(note) if slug not in slugs]
         for problem in problems:
             print(f"{note.slug}: {problem}")
         count += bool(problems)
+    # Only a reminder: a check that starts to fail because time passed would break CI for no reason.
+    old = [note.slug for note in notes if untied_and_old(note)]
+    if old:
+        print(f"no files named, and not confirmed in {OLD_AFTER_DAYS} days: {', '.join(old)}")
     print(f"{len(notes)} notes, {count} to look at")
     return 1 if count else 0
+
+
+def where_now(root, pattern):
+    """Places a missing file or definition may have moved to."""
+    path, _, name = pattern.partition("#")
+    if name:
+        found = [line for line in find_in_code(root, name.split(".")[-1]) if line.defines]
+        return [f"{line.path}#{name}" for line in found][:3]
+    names = [p.relative_to(root).as_posix() for p in project_files(root) if p.name == path.rsplit("/", 1)[-1] and p.is_file()]
+    return names[:3]
+
+
+def cmd_changes(args):
+    """What changed in the code since a note was checked, to judge whether it still holds."""
+    root = find_root()
+    note = get_note(load_notes(root), args.note)
+    if not drift(root, note):
+        print(f"{note.slug}: nothing it covers has changed")
+        return 0
+    left = args.budget
+    for pattern in note.files:
+        now = fingerprint(root, pattern)
+        if now in note.seen:
+            continue
+        path, _, name = pattern.partition("#")
+        old = checked_version(root, note, pattern) if (root / path).is_file() else None
+        if old is None or now is None:
+            print(f"## {pattern}: {'no longer exists' if now is None else 'changed'}")
+            moved = where_now(root, pattern) if now is None else []
+            if moved:
+                print(f"It may have moved. If so, change `files:` to: {' or '.join(moved)}")
+            # Midnight is spelled out because git reads a bare date as that day at the current time.
+            since = [f"--since={note.checked}T00:00:00"] if note.checked else []
+            where = f":(literal){path}" if (root / path).exists() else f":(glob){path}"
+            print(git(root, "log", "-10", "--format=%h %as %s", *since, "--", where) or "(no commits to show)")
+            continue
+        new = (root / path).read_text(encoding="utf-8", errors="replace")
+        new = block(new, name) if name else new
+        lines = difflib.unified_diff(split_lines(old), split_lines(new), "checked", "now", lineterm="", n=2)
+        text, cut = trim("\n".join(lines), max(left, 40))
+        print(f"## {pattern}\n{text}" + (f"\n({cut} more lines)" if cut else "") + "\n")
+        left -= len(text) // 4
+    print(f"Still right? {own_command(root)} verify {note.slug}. If not, edit {NOTES}/{note.slug}.md first.")
+    return 0
 
 
 def cmd_for(args):
@@ -720,6 +996,64 @@ def cmd_for(args):
     if not count:
         print("no note covers that")
     return 0 if count else 1
+
+
+def code_comments(root):
+    """WHY:, HACK: and NOTE: comments in the code, in the shape of notes so `rank` can search them."""
+    found = []
+    texts = {}
+    for mark in ("WHY", "HACK", "NOTE"):
+        for line in find_in_code(root, mark):
+            start = re.search(rf"(#|//|\*|--|;|<!--)\s*{mark}(?:\([^)]*\))?:", line.text)
+            if not start or PROSE.search(line.path):
+                continue
+            if line.path not in texts:
+                texts[line.path] = split_lines((root / line.path).read_text(encoding="utf-8", errors="replace"))
+            said = [line.text[start.start():]]
+            for after in texts[line.path][line.number:line.number + 15]:  # the rest of the same comment
+                bare = after.strip()
+                if not bare.startswith(start[1]) or bare.startswith("*/") or re.search(r"\b(WHY|HACK|NOTE)\b.*:", bare):
+                    break
+                said.append(bare)
+            text = " ".join(part.strip("#/*-;<!> \t") for part in said)
+            found.append(Note(f"{line.path}:{line.number}", root / line.path, "", [text], line.number))
+    return found
+
+
+TRAILER = re.compile(r"^(?:[A-Z][\w-]+-by: .*|\(cherry picked from .*|.*Generated with \[.*)\n?", re.M | re.I)
+
+
+def cmd_why(args):
+    """The commit messages behind one definition: reasons somebody already wrote down."""
+    root = find_root()
+    path, name = find_definition(root, args.name)
+    for note in load_notes(root):
+        if path in note.files or f"{path}#{name}" in note.files:
+            print(f"{NOTES}/{note.slug}.md  {note.title}" + ("  STALE" if drift(root, note) else ""))
+    # git counts lines in the last commit, so measure there and not in the edited file.
+    committed = git(root, "show", f"HEAD:./{path}")
+    found = span(split_lines(committed), name) if committed else None
+    if not found:
+        print(f"{path}#{name} has no commits yet")
+        return 1
+    log = git(root, "log", "-s", f"-{args.limit}", "--format=%h %as %s%n%b%x00", f"-L{found[0] + 1},{found[1]}:{path}")
+    now = split_lines((root / path).read_text(encoding="utf-8", errors="replace"))
+    here = span(now, name)
+    while here and here[0] and re.match(r"\s*(#|//|/?\*|--|@)", now[here[0] - 1]):  # comments just above it
+        here = here[0] - 1, here[1]
+    for comment in code_comments(root):
+        if here and comment.path == root / path and here[0] < comment.first_line <= here[1]:
+            print(f"{comment.slug}  {comment.lines[0]}")
+    print(f"commits that changed {path}#{name}:")
+    left = args.budget
+    for message in filter(None, (TRAILER.sub("", part).strip() for part in (log or "").split("\0"))):
+        text, cut = trim(re.sub(r"\n{2,}", "\n", message).replace("\n", "\n    "), max(left, 40))
+        print(f"  {text}" + (f"\n    ({cut} more lines)" if cut else ""))
+        left -= len(text) // 4
+        if left <= 0:
+            print("  (older ones left out to stay in budget)")
+            break
+    return 0
 
 
 def cmd_where(args):
@@ -784,13 +1118,15 @@ AGENT_BLOCK = """\
 
 `notes/` holds what the code cannot tell you: reasons, traps, decisions.
 
-- Before work in an area you do not know: `{command} search "a few words"`.
+- Before work in an area you do not know: `{command} search "login / sign in / auth"`.
+  It matches words, not meaning, so give two or three wordings split by " / ".
 - To find a function or its uses: `{command} where NAME`. It reads the live code.
-- A result marked STALE may be wrong. Read the code first.
+- A result marked STALE may be wrong. See what changed first: `{command} changes NOTE`.
 - After changing code: `{command} for FILE`. Fix those notes, then `{command} verify NOTE`.
 - When you learn something that took real effort to find out, save it:
   `{command} new "Title" --tags a,b --files src/x.py#function --body "..."`.
   Never save what a quick look at the code would show.
+- Before undoing something odd: `{command} why NAME` shows the commit messages behind it.
 {end}
 """
 
@@ -854,7 +1190,7 @@ def build_parser():
     p.set_defaults(run=cmd_new)
 
     p = commands.add_parser("search", help="search the notes")
-    p.add_argument("query", nargs="+")
+    p.add_argument("query", nargs="+", help="words, or several wordings: login / sign in / auth")
     p.add_argument("-n", "--limit", type=positive, default=3, help="how many notes (default 3)")
     p.add_argument("--budget", type=positive, default=800, help="roughly how many tokens to print (default 800)")
     p.add_argument("--json", action="store_true", help="full sections as JSON")
@@ -864,6 +1200,12 @@ def build_parser():
     p.add_argument("name")
     p.add_argument("-n", "--limit", type=positive, default=15, help="lines per group (default 15)")
     p.set_defaults(run=cmd_where)
+
+    p = commands.add_parser("why", help="commit messages behind a function or class")
+    p.add_argument("name", help="load, Session.close or src/db.py#load")
+    p.add_argument("-n", "--limit", type=positive, default=10, help="how many commits (default 10)")
+    p.add_argument("--budget", type=positive, default=800, help="roughly how many tokens to print (default 800)")
+    p.set_defaults(run=cmd_why)
 
     p = commands.add_parser("for", help="notes that cover a file")
     p.add_argument("file", nargs="+")
@@ -878,6 +1220,11 @@ def build_parser():
 
     p = commands.add_parser("check", help="find notes whose code changed; exits 1 if there are any")
     p.set_defaults(run=cmd_check)
+
+    p = commands.add_parser("changes", help="what changed in the code since a note was checked")
+    p.add_argument("note")
+    p.add_argument("--budget", type=positive, default=800, help="roughly how many tokens to print (default 800)")
+    p.set_defaults(run=cmd_changes)
 
     p = commands.add_parser("verify", help="say a note is still correct")
     p.add_argument("note", nargs="+")
@@ -911,6 +1258,9 @@ def main(argv=None):
     except BrokenPipeError:  # `codenotes search x | head -1`
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
+    except OSError as error:
+        print(f"codenotes: {error.strerror}: {error.filename}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
