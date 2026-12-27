@@ -134,6 +134,28 @@ WORD = re.compile(r"\w+")
 PIECE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[^\W\d_A-Z]+|\d+")
 
 
+def stem(word):
+    """Fold common English endings: retries, retried and retry become one term.
+
+    Crude on purpose. It only has to do the same thing to notes and to queries.
+    """
+    if not word.isascii():
+        return word
+    if len(word) > 4 and word.endswith(("ies", "ied")):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        word = word[:-1]
+    for ending in ("ing", "ed"):
+        if word.endswith(ending) and len(word) - len(ending) >= 4:
+            word = word[: -len(ending)]
+            if word[-1] == word[-2] and word[-1] not in "lsz":
+                word = word[:-1]
+            break
+    if len(word) > 4 and word.endswith("e"):
+        word = word[:-1]
+    return word
+
+
 def terms(text):
     """Search terms in a text. parseHTTPHeader gives itself plus parse, http, header."""
     found = []
@@ -141,7 +163,7 @@ def terms(text):
         pieces = PIECE.findall(word)
         if len(pieces) > 1:
             found.append(word.lower())
-        found += [piece.lower() for piece in pieces]
+        found += [stem(piece.lower()) for piece in pieces]
     return found
 
 

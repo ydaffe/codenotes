@@ -125,8 +125,14 @@ class Terms(unittest.TestCase):
     def test_identifiers_are_split(self):
         self.assertEqual(
             set(codenotes.terms("parseHTTPHeader max_size v2")),
-            {"parsehttpheader", "parse", "http", "header", "max_size", "max", "size", "v2", "v", "2"},
+            {"parsehttpheader", "pars", "http", "header", "max_size", "max", "size", "v2", "v", "2"},
         )
+
+    def test_endings_fold_together(self):
+        for group in ("retry retries retried retrying", "cache caches cached caching", "map maps mapped mapping",
+                      "test tests tested testing", "process processes processing", "call calls called calling"):
+            self.assertEqual(len({codenotes.stem(word) for word in group.split()}), 1, group)
+        self.assertEqual([codenotes.stem(w) for w in ("class", "status", "is")], ["class", "status", "is"])
 
 
 if __name__ == "__main__":
