@@ -127,6 +127,12 @@ class Notes(Case):
             self.assertIn("hello", self.run_cli("show", name)[1])
         self.assertEqual(self.run_cli("show", "zzz")[0], 2)
 
+    def test_backlinks(self):
+        self.note("a", "see [[b]] and [[b|again]], not `[[c]]`\n```\n[[d]]\n```")
+        self.note("b", "x")
+        self.assertEqual(codenotes.links(codenotes.load_notes(self.root)[0]), ["b"])
+        self.assertIn("linked from: a", self.run_cli("show", "b")[1])
+
 
 class Terms(unittest.TestCase):
     def test_identifiers_are_split(self):

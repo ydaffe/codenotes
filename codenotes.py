@@ -152,6 +152,20 @@ def get_note(notes, name):
     raise Problem(f"no note called '{name}'" + (f". Close: {', '.join(close)}" if close else ""))
 
 
+WIKI_LINK = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
+
+
+def links(note):
+    """Slugs this note points at with [[slug]], leaving out code blocks and code spans."""
+    found, fenced = [], False
+    for line in note.lines:
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        elif not fenced:
+            found += [m.strip() for m in WIKI_LINK.findall(re.sub(r"`[^`]*`", "", line))]
+    return list(dict.fromkeys(found))
+
+
 # -------------------------------------------------------------------- searching
 
 
@@ -399,8 +413,13 @@ def cmd_search(args):
 
 
 def cmd_show(args):
-    note = get_note(load_notes(find_root()), args.note)
+    root = find_root()
+    notes = load_notes(root)
+    note = get_note(notes, args.note)
     print(note.path.read_text(encoding="utf-8-sig", errors="replace").rstrip())
+    backlinks = [n.slug for n in notes if note.slug in links(n) and n is not note]
+    if backlinks:
+        print(f"\nlinked from: {', '.join(backlinks)}")
     return 0
 
 
