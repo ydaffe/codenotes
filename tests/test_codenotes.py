@@ -175,6 +175,12 @@ class Searching(Case):
         self.note("tag", "something else entirely here", title="Else", tags="auth")
         self.assertEqual(self.slugs("auth")[-1], "body")
 
+    def test_matching_every_word_wins(self):
+        self.note("one", "webhook webhook webhook webhook")
+        self.note("both", "webhook and also the signature, with plenty of other words around them")
+        self.assertEqual(self.slugs("webhook signature"), ["both", "one"])
+        self.assertIn("does not mention: signature)", self.run_cli("search", "webhook signature")[1])
+
 
 if __name__ == "__main__":
     unittest.main()

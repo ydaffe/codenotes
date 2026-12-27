@@ -215,6 +215,7 @@ class Hit:
     note: Note
     section: Section
     score: float
+    missing: list  # words of the query that appear nowhere in the note
 
 
 def rank(notes, query):
@@ -240,6 +241,7 @@ def rank(notes, query):
         holders[term] += 1
     average = sum(sum(counts.values()) for _, _, counts in parts) / len(parts) or 1
     best = {}
+    present = {}
     for note, section, counts in parts:
         length = 0.4 + 0.6 * sum(counts.values()) / average
         score = 0.0
@@ -247,8 +249,15 @@ def rank(notes, query):
             if counts[term]:
                 rarity = math.log(1 + (len(notes) - holders[term] + 0.5) / (holders[term] + 0.5))
                 score += rarity * counts[term] * 2.2 / (counts[term] + 1.2 * length)
+                present.setdefault(note.slug, set()).add(term)
         if score and (note.slug not in best or score > best[note.slug].score):
-            best[note.slug] = Hit(note, section, score)
+            best[note.slug] = Hit(note, section, score, [])
+    # A note matching every word beats one that repeats a single word many times.
+    typed = {term: word.lower() for word in WORD.findall(query) for term in terms(word)}
+    for hit in best.values():
+        missing = [t for t in wanted if t not in present[hit.note.slug]]
+        hit.score *= 1 - len(missing) / len(wanted)
+        hit.missing = list(dict.fromkeys(typed.get(t, t) for t in missing))
     return sorted(best.values(), key=lambda hit: (-hit.score, hit.note.slug))
 
 
@@ -315,6 +324,8 @@ def cmd_search(args):
         heading = f" > {hit.section.heading}" if hit.section.heading else ""
         print(f"## {hit.note.title}{heading}")
         print(f"{NOTES}/{hit.note.slug}.md:{hit.section.line}")
+        if hit.missing:
+            print(f"(does not mention: {', '.join(hit.missing)})")
         print(f"{hit.section.text}\n")
     return 0
 
