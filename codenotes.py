@@ -7,6 +7,7 @@ Every command reads the files as they are right now.
 import argparse
 import os
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 __version__ = "0.1.0"
@@ -87,6 +88,42 @@ def parse(text):
                 value = value[1:-1]
             meta[key] = value
     return None, lines, 1
+
+
+@dataclass
+class Note:
+    slug: str
+    path: Path
+    title: str
+    lines: list
+    first_line: int
+    tags: list = field(default_factory=list)
+    files: list = field(default_factory=list)
+
+
+def load_note(path, folder):
+    meta, lines, first_line = parse(path.read_text(encoding="utf-8-sig", errors="replace"))
+    meta = meta or {}
+    slug = path.relative_to(folder).with_suffix("").as_posix()
+    title = meta.get("title")
+    if not title or isinstance(title, list):
+        heading = next((line.lstrip("# ") for line in lines if line.startswith("# ")), "")
+        title = heading or slug
+    return Note(
+        slug=slug,
+        path=path,
+        title=title,
+        lines=lines,
+        first_line=first_line,
+        tags=as_list(meta.get("tags", "")),
+        files=as_list(meta.get("files", "")),
+    )
+
+
+def load_notes(root):
+    folder = root / NOTES
+    paths = sorted(p for p in folder.rglob("*.md") if p.is_file() and not p.name.startswith("_"))
+    return [load_note(path, folder) for path in paths]
 
 
 # --------------------------------------------------------------------- commands

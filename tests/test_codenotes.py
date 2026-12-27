@@ -76,6 +76,14 @@ class Parsing(Case):
         self.assertEqual(codenotes.as_list("[a, 'b']"), ["a", "b"])
         self.assertEqual(codenotes.as_list("src/[id].tsx, b"), ["src/[id].tsx", "b"])
 
+    def test_load_notes(self):
+        self.note("_template", "")
+        self.note("sub/b", "# From heading\ntext")
+        self.note("a", "text", title="A", tags="x, y")
+        first, second = codenotes.load_notes(self.root)
+        self.assertEqual((first.slug, first.title, first.tags), ("a", "A", ["x", "y"]))
+        self.assertEqual((second.slug, second.title), ("sub/b", "From heading"))
+
 
 if __name__ == "__main__":
     unittest.main()
