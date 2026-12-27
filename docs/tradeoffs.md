@@ -17,8 +17,8 @@ That makes it small. It also gives things up.
 - **Nobody writes them.** This is the most likely way for it to fail. `suggest` shows where
   to start, and `agent` asks coding agents to save what they learned.
 - **They go out of date.** A wrong note is worse than none. codenotes marks a note
-  STALE when its code changes, but it can't tell whether the change matters, and a note
-  without `files:` is never checked.
+  STALE when its code changes, and `changes` shows the difference, but someone still has to
+  judge whether it matters. A note without `files:` only gets a reminder after 90 days.
 - **Too many warnings.** A note tied to a whole busy file is stale most of the time, and
   people learn to ignore it. Tie notes to `path#function`.
 - **Different words.** Search matches words, endings and small typos, not meaning. "Sign in"
