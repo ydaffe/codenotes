@@ -615,8 +615,7 @@ def cmd_new(args):
         end = text.find("\n---", 3)
         text = (text[: end + 4] if end > 0 else "") + "\n\n" + body.strip() + "\n"
     write(path, text)
-    if args.files:
-        stamp(root, load_note(path, root / NOTES))
+    stamp(root, load_note(path, root / NOTES))
     print(f"{NOTES}/{slug}.md")
     return 0
 
@@ -711,6 +710,20 @@ def cmd_verify(args):
     return 0
 
 
+OLD_AFTER_DAYS = 90
+
+
+def untied_and_old(note):
+    """True for a note that names no files and that nobody has confirmed for a while."""
+    if note.files:
+        return False
+    try:
+        checked = datetime.date(*map(int, note.checked.split("-")))
+    except (TypeError, ValueError):
+        return True
+    return (datetime.date.today() - checked).days > OLD_AFTER_DAYS
+
+
 def cmd_check(args):
     root = find_root()
     notes = load_notes(root)
@@ -724,6 +737,10 @@ def cmd_check(args):
         for problem in problems:
             print(f"{note.slug}: {problem}")
         count += bool(problems)
+    # Only a reminder: a check that starts to fail because time passed would break CI for no reason.
+    old = [note.slug for note in notes if untied_and_old(note)]
+    if old:
+        print(f"no files named, and not confirmed in {OLD_AFTER_DAYS} days: {', '.join(old)}")
     print(f"{len(notes)} notes, {count} to look at")
     return 1 if count else 0
 

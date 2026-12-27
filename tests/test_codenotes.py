@@ -307,6 +307,16 @@ class StayingCurrent(Case):
         self.file("src/a.py", "changed")
         self.assertEqual(order(), ["apples-two", "apples-one"])
 
+    def test_check_reminds_about_old_notes_without_files(self):
+        self.run_cli("new", "Fresh")
+        self.assertNotIn("not confirmed", self.run_cli("check")[1])
+        self.note("old", "text", checked="2020-01-01")
+        self.note("undated", "text")
+        self.note("tied", "text", files="src/a.py", checked="2020-01-01", seen=codenotes.fingerprint(self.root, "src/a.py"))
+        code, out = self.run_cli("check")
+        self.assertEqual(code, 0)
+        self.assertIn("not confirmed in 90 days: old, undated\n", out)
+
     def commit(self, message):
         self.git("add", "-A")
         self.git("commit", "-qm", message)
