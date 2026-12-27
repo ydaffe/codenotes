@@ -6,6 +6,7 @@ Every command reads the files as they are right now.
 """
 import argparse
 import difflib
+import json
 import math
 import os
 import re
@@ -334,6 +335,21 @@ def cmd_search(args):
     root = find_root()
     query = " ".join(args.query)
     hits = rank(load_notes(root), query)[: args.limit]
+    if args.json:
+        print(json.dumps([
+            {
+                "note": hit.note.slug,
+                "title": hit.note.title,
+                "path": f"{NOTES}/{hit.note.slug}.md",
+                "line": hit.section.line,
+                "heading": hit.section.heading,
+                "score": round(hit.score, 3),
+                "missing": hit.missing,
+                "text": hit.section.text,
+            }
+            for hit in hits
+        ], ensure_ascii=False, indent=2))
+        return 0 if hits else 1
     if not hits:
         print(f"no note mentions: {query}")
         return 1
@@ -391,6 +407,7 @@ def build_parser():
     p.add_argument("query", nargs="+")
     p.add_argument("-n", "--limit", type=positive, default=3, help="how many notes (default 3)")
     p.add_argument("--budget", type=positive, default=800, help="roughly how many tokens to print (default 800)")
+    p.add_argument("--json", action="store_true", help="full sections as JSON")
     p.set_defaults(run=cmd_search)
 
     p = commands.add_parser("list", help="list every note")

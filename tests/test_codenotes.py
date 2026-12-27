@@ -1,6 +1,7 @@
 """Tests for codenotes. Run with: python -m unittest discover tests"""
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -192,6 +193,12 @@ class Searching(Case):
         self.assertLess(len(out), 800)
         self.assertIn("more lines in the file", out)
         self.assertIn("2 more left out", out)
+
+    def test_json(self):
+        self.note("a", "## H\nапельсин", title="A")
+        (hit,) = json.loads(self.run_cli("search", "апельсин", "--json")[1])
+        self.assertEqual((hit["note"], hit["line"], hit["text"]), ("a", 4, "апельсин"))
+        self.assertEqual(json.loads(self.run_cli("search", "zebra", "--json")[1]), [])
 
 
 if __name__ == "__main__":
