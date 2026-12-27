@@ -14,6 +14,20 @@ __version__ = "0.1.0"
 NOTES = "notes"
 TEMPLATE = "_template.md"  # marks the project root, and is what `new` copies
 
+DEFAULT_TEMPLATE = """\
+---
+title: {title}
+tags: {tags}
+files: {files}
+---
+
+## Why it is like this
+
+## What will bite you
+
+## Where to start
+"""
+
 
 class Problem(Exception):
     """Something the person can fix. Shown as one line, without a traceback."""
@@ -31,6 +45,28 @@ def find_root(start=None):
     raise Problem("no notes folder here or above. Start one with: codenotes init")
 
 
+def write(path, text):
+    # Always \n, so a note has the same bytes on Windows, macOS and Linux.
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
+# --------------------------------------------------------------------- commands
+
+
+def cmd_init(args):
+    folder = Path.cwd() / NOTES
+    template = folder / TEMPLATE
+    if template.exists():
+        print(f"already set up: {folder}")
+        return 0
+    folder.mkdir(exist_ok=True)
+    write(template, DEFAULT_TEMPLATE)
+    print(f"created {NOTES}/{TEMPLATE}. Edit it if you want different headings.")
+    print('next: codenotes new "Title of your first note"')
+    return 0
+
+
 # ----------------------------------------------------------------- command line
 
 
@@ -40,6 +76,9 @@ def build_parser():
     )
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    p = commands.add_parser("init", help="start a notes/ folder here")
+    p.set_defaults(run=cmd_init)
     return parser
 
 

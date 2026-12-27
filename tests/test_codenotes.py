@@ -50,6 +50,13 @@ class CommandLine(Case):
         with self.assertRaisesRegex(codenotes.Problem, "codenotes init"):
             codenotes.find_root(self.root)
 
+    def test_init_twice_keeps_an_edited_template(self):
+        self.assertEqual(self.run_cli("init")[0], 0)
+        template = self.root / "notes/_template.md"
+        template.write_text("mine")
+        self.assertEqual(self.run_cli("init")[0], 0)
+        self.assertEqual(template.read_text(), "mine")
+
 
 if __name__ == "__main__":
     unittest.main()
