@@ -127,6 +127,16 @@ class Notes(Case):
         self.assertIn("tags: x, y\nfiles: a.py\n", text)
         self.assertTrue(text.endswith("---\n\npiped text\n"))
 
+    def test_titles_survive_as_typed(self):
+        for title in ('Why {files} is odd', '"Quoted" and "again"', "Why: it's 'so' # odd", "[x] done", "it's plain"):
+            out = self.run_cli("new", title)[1]
+            self.assertEqual(codenotes.load_note(self.root / out.strip(), self.root / "notes").title, title)
+        self.assertEqual(self.run_cli("new", "two\nseen: lines")[1].strip(), "notes/two-seen-lines.md")
+
+    def test_names_windows_reserves(self):
+        self.assertEqual(self.run_cli("new", "CON")[1].strip(), "notes/con-note.md")
+        self.assertEqual(self.run_cli("new", "Console")[1].strip(), "notes/console.md")
+
     def test_show_accepts_what_other_commands_print(self):
         self.note("sub/a", "hello", title="A")
         for name in ("sub/a", "a", "notes/sub/a.md", "a.md"):

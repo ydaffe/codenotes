@@ -122,7 +122,7 @@ def parse(text):
             key, _, value = bare.partition(":")
             key, value = key.strip().lower(), value.strip()
             if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
+                value = value[1:-1].replace("''", "'") if value[0] == "'" else value[1:-1]
             meta[key] = value
     return None, lines, 1
 
@@ -673,12 +673,22 @@ def cmd_init(args):
 
 
 def slugify(title):
-    return re.sub(r"[\W_]+", "-", title.lower()).strip("-")[:60].strip("-")
+    slug = re.sub(r"[\W_]+", "-", title.lower()).strip("-")[:60].strip("-")
+    # Windows cannot create files with these names, whatever the extension.
+    return slug + "-note" if re.fullmatch(r"con|prn|aux|nul|com\d|lpt\d", slug) else slug
+
+
+def quoted(value):
+    """A value as YAML, in quotes only when other Markdown tools would misread it without."""
+    if re.search(r": |:$| #|^[\W_]", value):
+        return "'" + value.replace("'", "''") + "'"
+    return value
 
 
 def cmd_new(args):
     root = find_root()
-    slug = slugify(args.title)
+    title = " ".join(args.title.split())
+    slug = slugify(title)
     if not slug:
         raise Problem("the title needs at least one letter or digit")
     path = root / NOTES / f"{slug}.md"
@@ -688,9 +698,9 @@ def cmd_new(args):
         if fingerprint(root, pattern) is None:
             raise Problem(f"nothing matches '{pattern}' (paths start at {root})")
     text = (root / NOTES / TEMPLATE).read_text(encoding="utf-8")
-    values = {"title": args.title, "tags": ", ".join(args.tags), "files": ", ".join(args.files)}
-    for key, value in values.items():
-        text = text.replace("{" + key + "}", value)
+    values = {"title": quoted(title), "tags": ", ".join(args.tags), "files": ", ".join(args.files)}
+    # One pass, so a title that contains {files} is left alone.
+    text = re.sub(r"\{(title|tags|files)\}", lambda match: values[match[1]], text)
     text = re.sub(r"[ \t]+$", "", text, flags=re.M)
     if args.body:
         body = sys.stdin.read() if args.body == "-" else args.body
