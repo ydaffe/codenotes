@@ -266,6 +266,18 @@ def rank(notes, query):
     return sorted(best.values(), key=lambda hit: (-hit.score, hit.note.slug))
 
 
+def trim(text, tokens):
+    """Cut a text at a line end to about this many tokens (4 characters each)."""
+    if len(text) <= tokens * 4:
+        return text, 0
+    lines, used = text.splitlines(), 0
+    for i, line in enumerate(lines):
+        used += len(line) + 1
+        if used > tokens * 4:
+            return "\n".join(lines[:i]), len(lines) - i
+    return text, 0
+
+
 # --------------------------------------------------------------------- commands
 
 
@@ -325,13 +337,22 @@ def cmd_search(args):
     if not hits:
         print(f"no note mentions: {query}")
         return 1
-    for hit in hits:
+    left = args.budget
+    for shown, hit in enumerate(hits):
+        if shown and left < 40:
+            print(f"({len(hits) - shown} more left out to stay in budget: {', '.join(h.note.slug for h in hits[shown:])})")
+            break
         heading = f" > {hit.section.heading}" if hit.section.heading else ""
         print(f"## {hit.note.title}{heading}")
         print(f"{NOTES}/{hit.note.slug}.md:{hit.section.line}")
         if hit.missing:
             print(f"(does not mention: {', '.join(hit.missing)})")
-        print(f"{hit.section.text}\n")
+        text, cut = trim(hit.section.text, max(left, 40))
+        print(text)
+        if cut:
+            print(f"({cut} more lines in the file)")
+        print()
+        left -= len(text) // 4 + 25
     return 0
 
 
@@ -340,6 +361,13 @@ def cmd_search(args):
 
 def comma_list(text):
     return [item.strip() for item in text.split(",") if item.strip()]
+
+
+def positive(text):
+    number = int(text)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return number
 
 
 def build_parser():
@@ -361,7 +389,8 @@ def build_parser():
 
     p = commands.add_parser("search", help="search the notes")
     p.add_argument("query", nargs="+")
-    p.add_argument("-n", "--limit", type=int, default=3, help="how many notes (default 3)")
+    p.add_argument("-n", "--limit", type=positive, default=3, help="how many notes (default 3)")
+    p.add_argument("--budget", type=positive, default=800, help="roughly how many tokens to print (default 800)")
     p.set_defaults(run=cmd_search)
 
     p = commands.add_parser("list", help="list every note")

@@ -185,6 +185,14 @@ class Searching(Case):
         self.note("a", "authentication tokens")
         self.assertEqual(self.slugs("authentcation"), ["a"])
 
+    def test_budget(self):
+        for i in range(3):
+            self.note(f"n{i}", "\n".join(["apple pie recipe"] * 200))
+        out = self.run_cli("search", "apple", "--budget", "100")[1]
+        self.assertLess(len(out), 800)
+        self.assertIn("more lines in the file", out)
+        self.assertIn("2 more left out", out)
+
 
 if __name__ == "__main__":
     unittest.main()
